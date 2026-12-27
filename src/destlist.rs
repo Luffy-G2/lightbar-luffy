@@ -37,7 +37,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 // ---------------------------------------------------------------- Verbunddokument
 
@@ -595,11 +595,78 @@ fn guid_string(g: &windows::core::GUID) -> String {
     )
 }
 
+// ---------------------------------------------------------------- Zuletzt verwendete Dateien
+
+/// FILETIME (100-ns-Schritte seit 1601) als Systemzeit.
+fn filetime_to_system(t: u64) -> Option<SystemTime> {
+    let secs = (t / 10_000_000).checked_sub(11_644_473_600)?;
+    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
+}
+
+/// Ein Pfad, der nach einer Datei aussieht (kein Protokoll, kein Gerät).
+fn is_file_path(p: &str) -> bool {
+    if p.is_empty() || p.contains("://") || p.starts_with(r"\\?") {
+        return false;
+    }
+    p.as_bytes().len() > 2 && p.as_bytes()[1] == b':' || p.starts_with(r"\\")
+}
+
+/// Zuletzt geöffnete Dateien und Ordner aus allen automatischen Sprunglisten,
+/// jüngste zuerst: Pfad und Zeitpunkt des letzten Zugriffs. Doppelte fehlen,
+/// und was es nicht mehr gibt, auch. Kein COM – nur die Dateien lesen.
+pub fn recent_paths(limit: usize) -> Vec<(String, SystemTime)> {
+    let Ok(appdata) = std::env::var("APPDATA") else { return Vec::new() };
+    let dir = Path::new(&appdata).join(r"Microsoft\Windows\Recent\AutomaticDestinations");
+    let mut found: Vec<(String, SystemTime)> = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        let is_jumplist = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("automaticDestinations-ms"));
+        if !is_jumplist {
+            continue;
+        }
+        let Some(bytes) = std::fs::read(&p).ok() else { continue };
+        let Some(cfb) = Cfb::parse(&bytes) else { continue };
+        let Some(dl) = cfb.stream("DestList").and_then(|s| parse_destlist(&s)) else { continue };
+        for entry in dl.entries {
+            if !is_file_path(&entry.path) {
+                continue;
+            }
+            let Some(t) = filetime_to_system(entry.last) else { continue };
+            found.push((entry.path, t));
+        }
+    }
+    found.sort_by(|a, b| b.1.cmp(&a.1));
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for (path, t) in found {
+        if out.len() >= limit {
+            break;
+        }
+        if !seen.insert(path.to_lowercase()) {
+            continue;
+        }
+        if Path::new(&path).exists() {
+            out.push((path, t));
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------- Tests
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_paths_keeps_only_real_paths() {
+        assert!(!is_file_path(""));
+        assert!(!is_file_path("knownfolder:{374DE290-123F-4565-9164-39C4925E467B}"));
+        assert!(!is_file_path(r"\\?\C:\Temp"));
+        assert!(is_file_path(r"C:\Temp\a.txt"));
+        assert!(is_file_path(r"\\nas\share\a.txt"));
+        assert_eq!(filetime_to_system(0), None);
+    }
 
     /// Synthetischer DestList-Eintrag im Aufbau der jeweiligen Version
     /// (1 = Windows 7, 3/4 = Windows 10, 6 = Windows 11 Build 26xxx).

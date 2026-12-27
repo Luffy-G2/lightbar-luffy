@@ -1,0 +1,150 @@
+# Lightbar-omar — fork notes
+
+This repository is a fork of [SauerExe/lightbar](https://github.com/SauerExe/lightbar).
+It adds custom app tabs, recent apps and recent files to the Start page, and gives the
+power menu and the taskbar right-click menus the same look as the Start page.
+
+License stays MIT. The base version is `0.2.19`; the fork keeps that number on purpose,
+so a bug report still points to the right code base.
+
+**Read this file before you change `src/menus.rs` or `src/start.rs`.** Much of the
+behavior here is a fix for Windows message-order problems that are not visible from
+the code alone.
+
+## What is different from upstream, and why
+
+### 1. Tabs on the Start page (`src/start.rs`, `README.md`)
+
+Upstream had one flat pin list in `pins.txt`. This fork adds tabs at the top of the
+Start page, so pins can be grouped (everyday, games, work, …).
+
+- `tabs.txt` in `%APPDATA%\Lightbar`: one line per tab, tab name first, then app IDs
+  separated by tabs, e.g. `Games\tSteam\tSpotify`.
+- First start migrates the old `pins.txt` into the tab "Start" and adds an empty tab
+  "Games".
+- An "Add apps" view: click an app to add it (`✓`), click again to remove it (`+`).
+  Right-click an app to pin it to this or another tab.
+- `pins.txt` is no longer written; `tabs.txt` is the only source.
+
+### 2. Recent apps, sorted by real last use (`src/start.rs`)
+
+Upstream mixed registry data and jump-list data. This fork sorts by the actual last
+use time, newest first:
+
+1. own log `%APPDATA%\Lightbar\recent_apps.txt` (written when an app starts from Start),
+2. write time of the app's jump list file,
+3. registry entries only as filler when neither exists.
+
+### 3. Recent files and folders (`src/start.rs`, `src/destlist.rs`)
+
+"Recommended" only showed a fixed set. This fork collects real recent items:
+
+- `destlist::recent_paths(limit)` reads every jump list in
+  `%APPDATA%\Microsoft\Windows\Recent\AutomaticDestinations`, returns existing paths
+  with their time, newest first.
+- `load_recent()` merges three sources: jump lists, `recent_docs.txt` (paths of files
+  opened from Start) and links in the Windows Recent folder.
+- `note_recent_doc()` is called from `open()` for `Target::Path`, so a file opened
+  from Start shows up again even when no app writes a jump list.
+- The home layout reserves space for the files section (`max_rows`), so the pin grid
+  does not cover the files.
+
+### 4. Menus drawn by the app (`src/menus.rs`, `src/bar.rs`)
+
+Upstream used native Win32 menus. Windows draws them in the system light or dark
+style, which did not match the Start page and could not follow its colors.
+This fork draws its own menu window:
+
+- `Item::{Cmd, Check, Label, Sep, Sub}`, a stack of `Level`s (one per open submenu).
+- `popup()` opens the window, runs its own message loop, returns the chosen command
+  ID or `0` for cancel. `bar.rs` and the Start page both call it.
+- Colors and spacing follow the Start page: dark `#242424` panel, white labels,
+  gray hover, rounded corners (`RADIUS = 8`), metrics `PAD = 6, ITEM_H = 34,
+  SEP_H = 9, MIN_W = 200, GAP = 2`.
+- Paint is double-buffered (`util::paint_buffered`) to stop flicker.
+
+Behavior that is easy to break, and the reason for each rule:
+
+- **The Start menu must not hide while a bar menu is open.** `start.rs` ignores
+  `WM_ACTIVATE` with `WA_INACTIVE` while `menus::menu_open()` is true. Without this,
+  clicking the power button closed the Start menu.
+- **The first choice wins.** After a click, `finish()` hides the window. That hide
+  sends `WM_ACTIVATE` / `WA_INACTIVE` back to the menu itself. An earlier version
+  read that as "cancel" and overwrote the chosen ID with `0`, so no option worked.
+  `finish()` now ignores every call once `chosen` is set.
+- **A submenu opens at its own row, not at the top of the column.** It starts at the
+  top edge of the item that opened it and moves up if there is no room below. When it
+  started at the top, the mouse had to cross other rows to reach it, which closed it.
+- **Moving the mouse over the opening row must not close its submenu.** The row that
+  opened a level is stored in `Level.from`; `hit`/mouse-move ignores it while the
+  submenu is open (`submenu_item_is_clickable` test).
+- **The first column stays on screen.** The window grows right (or left when there
+  is no room) for a submenu and shrinks again when it closes. The window region is
+  rebuilt from the level rects (`CreateRoundRectRgn` + `CombineRgn(RGN_OR)`).
+- **Cancel restores the previous foreground window** (`chosen == 0`), so focus goes
+  back to where it was.
+
+### 5. Hibernate in the power menu (`src/menus.rs`)
+
+`P_HIBERNATE = 906` is shown only when
+`HKLM\SYSTEM\CurrentControlSet\Control\Power\HibernateEnabled` is on. It calls
+`SetSuspendState(1, 0, 0)` and falls back to `shutdown /h`.
+
+### 6. Taskbar icons stay on their monitor (`src/bar.rs`)
+
+`kick()` clears the shared animation state (`anim.x`) when the animation owner hands
+over to another bar. Before, icons slid from one monitor to the other.
+
+### 7. Small additions
+
+- `Cargo.toml`: feature `Win32_UI_Controls` (needed by the menu code).
+- `--menu-test` in `src/main.rs`: draws the power menu once and saves it to
+  `%APPDATA%\Lightbar\menu-test.bmp`. Diagnostic only; it does not open a window on
+  screen. Safe to remove if you do not want it.
+- README updated: fork name, tabs, recent files, menu style, `--menu-test`.
+
+## Files changed
+
+| File | Change |
+|---|---|
+| `src/menus.rs` | New custom menu window, submenus, placement, hibernate, tests |
+| `src/start.rs` | Tabs, recent apps, recent files, layout reserve, `WM_ACTIVATE` guard |
+| `src/bar.rs` | Uses `menus::popup`; clears animation state on bar handover |
+| `src/destlist.rs` | `recent_paths`, `filetime_to_system`, `is_file_path` |
+| `src/main.rs` | `--menu-test` branch |
+| `Cargo.toml` | `Win32_UI_Controls` feature |
+| `README.md` | Fork name and new features |
+| `FORK.md` | This file |
+
+## Build and test
+
+```
+cargo test
+cargo build --release
+target\release\lightbar.exe --install
+```
+
+`--install` copies the exe to `%LOCALAPPDATA%\Programs\Lightbar`, creates the task
+"Lightbar", closes a running instance and starts the new one.
+
+At the time of writing: 180 tests pass, 4 ignored.
+
+## How this fork was checked
+
+- Tabs, recent apps, recent files: checked in the app by the fork owner.
+- Menu placement, submenu clicks, power menu keeping Start open, menu option
+  clicks: checked in the app by the fork owner.
+- Menu look: checked with the `--menu-test` bitmap and on screen.
+- Not checked on real multi-monitor or touch hardware.
+
+## Syncing with upstream
+
+The upstream repo is the `origin` remote; this fork is the `mine` remote.
+
+```
+git fetch origin
+git merge origin/main
+```
+
+Resolve conflicts by hand. The upstream code changes often; menu code here is a
+rewrite, so take this fork's `src/menus.rs` unless upstream changed the same API.

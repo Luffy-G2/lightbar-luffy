@@ -116,6 +116,14 @@ enum Act {
     NewChat,
     /// Zum Ende der Antwort springen und ihr wieder folgen.
     ScrollEnd,
+    /// Tab auswählen.
+    Tab(usize),
+    /// Neuen Tab anlegen.
+    NewTab,
+    /// Auswahlmodus: Apps für den aktiven Tab anhängen.
+    AddApps,
+    /// Auswahlmodus beenden und zurück zur Startseite.
+    EndPick,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -165,8 +173,17 @@ struct State {
     fonts: Option<Fonts>,
     apps: Vec<App>,
     all_rows: Vec<Row>,
-    pins: Vec<String>,
+    /// Tabs der Startseite: Name plus angeheftete Apps.
+    tabs: Vec<StartTab>,
+    /// Aktiver Tab (Index in `tabs`).
+    tab: usize,
+    /// Apps des aktiven Tabs (aus `tabs[tab].pins`), als Indizes in `apps`.
     pin_idx: Vec<usize>,
+    /// Zuletzt gestartete Apps (Indizes in `apps`), neueste zuerst.
+    recent_apps: Vec<usize>,
+    /// Auswahlmodus: Klick auf eine App hängt sie an den aktiven Tab an.
+    pick: bool,
+    /// Zuletzt verwendete Dateien.
     recent: Vec<Entry>,
     icons: HashMap<String, HBITMAP>,
     /// Kontobild für die Fußleiste: (Größe, Bitmap); Größe 0 = noch nicht geladen.
@@ -225,14 +242,17 @@ struct State {
 }
 
 impl State {
-    fn new(apps: Vec<App>, pins: Vec<String>, launches: HashMap<String, u32>) -> Self {
+    fn new(apps: Vec<App>, tabs: Vec<StartTab>, launches: HashMap<String, u32>) -> Self {
         State {
             dpi: 0,
             fonts: None,
             apps,
             all_rows: Vec::new(),
-            pins,
+            tabs,
+            tab: 0,
             pin_idx: Vec::new(),
+            recent_apps: Vec::new(),
+            pick: false,
             recent: Vec::new(),
             icons: HashMap::new(),
             avatar: (0, null_mut()),
@@ -268,6 +288,19 @@ impl State {
             checking: false,
         }
     }
+
+    /// Anheftungen des aktiven Tabs (leer, wenn es keinen Tab gibt).
+    fn tab_pins(&self) -> &[String] {
+        self.tabs.get(self.tab).map(|t| t.pins.as_slice()).unwrap_or(&[])
+    }
+}
+
+/// Ein Tab der Startseite: Name und die Apps, die darin angeheftet sind
+/// (App-Kennungen, wie in `pins.txt`).
+#[derive(Clone, Debug, PartialEq)]
+struct StartTab {
+    name: String,
+    pins: Vec<String>,
 }
 
 /// Ein fokussierbares Element im Startmenü.
@@ -278,7 +311,11 @@ pub enum Focus {
     Pill,
     /// Kachel im Raster der angehefteten Apps.
     Pinned(usize),
-    /// Eintrag unter „Empfohlen“.
+    /// Tab-Leiste über dem Raster.
+    Tab(usize),
+    /// Kachel unter „Zuletzt verwendete Apps“.
+    RecApp(usize),
+    /// Eintrag unter „Zuletzt verwendete Dateien“.
     Rec(usize),
     /// Zeile in „Alle Apps“ (gezählt ohne Buchstaben-Überschriften).
     List(usize),
@@ -300,6 +337,8 @@ impl Focus {
             Focus::Result(i) => (5, i),
             Focus::Account => (6, 0),
             Focus::Power => (7, 0),
+            Focus::Tab(i) => (8, i),
+            Focus::RecApp(i) => (9, i),
         };
         (kind << 24) | (i & 0xFF_FFFF)
     }
@@ -315,6 +354,8 @@ impl Focus {
             5 => Focus::Result(i),
             6 => Focus::Account,
             7 => Focus::Power,
+            8 => Focus::Tab(i),
+            9 => Focus::RecApp(i),
             _ => return None,
         })
     }
@@ -471,22 +512,82 @@ fn pins_path() -> Option<PathBuf> {
     Some(data_dir()?.join("pins.txt"))
 }
 
-fn load_pins(apps: &[App]) -> Vec<String> {
-    // Standardbelegung nur, wenn es die Datei nicht gibt. Ist sie da, aber nicht
-    // lesbar (gesperrt, keine Rechte), nicht speichern – sonst überschriebe
-    // die nächste Änderung die Anheftungen des Nutzers mit der Standardbelegung.
-    match pins_path().map(|p| std::fs::read(p)) {
+fn tabs_path() -> Option<PathBuf> {
+    Some(data_dir()?.join("tabs.txt"))
+}
+
+/// Eine Zeile je Tab: Name, danach mit Tabulatoren die Kennungen der Apps.
+/// `parse_tabs("Spiele\tid1\tid2\n")` → ein Tab mit zwei Apps.
+fn parse_tabs(text: &str) -> Vec<StartTab> {
+    text.lines()
+        .filter_map(|l| {
+            let mut fields = l.split('\t').map(str::trim);
+            let name = fields.next().filter(|n| !n.is_empty())?;
+            let pins = fields.filter(|p| !p.is_empty()).map(String::from).collect();
+            Some(StartTab { name: name.to_string(), pins })
+        })
+        .collect()
+}
+
+fn format_tabs(tabs: &[StartTab]) -> String {
+    let mut s = String::new();
+    for t in tabs {
+        s.push_str(&t.name);
+        for p in &t.pins {
+            s.push('\t');
+            s.push_str(p);
+        }
+        s.push('\n');
+    }
+    s
+}
+
+/// Erster Start (oder tabs.txt leer/kaputt): ein Tab „Start“ mit den alten
+/// Anheftungen aus pins.txt bzw. der Standardbelegung, dazu ein leerer Tab
+/// für Spiele.
+fn default_tabs(apps: &[App]) -> Vec<StartTab> {
+    let old: Vec<String> = pins_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect())
+        .unwrap_or_default();
+    let pins = if old.is_empty() { default_pins(apps.iter().map(|a| (a.name.as_str(), a.id.as_str()))) } else { old };
+    vec![StartTab { name: t!("Start", "Start").to_string(), pins }, StartTab { name: t!("Spiele", "Games").to_string(), pins: Vec::new() }]
+}
+
+fn load_tabs(apps: &[App]) -> Vec<StartTab> {
+    // Wie bei pins.txt: Ist die Datei da, aber nicht lesbar (gesperrt, keine
+    // Rechte), nicht speichern – sonst überschriebe die nächste Änderung die
+    // Tabs des Nutzers mit der Standardbelegung.
+    match tabs_path().map(|p| std::fs::read(p)) {
         Some(Ok(bytes)) => {
-            PINS_NO_SAVE.store(false, std::sync::atomic::Ordering::Relaxed);
-            return String::from_utf8_lossy(&bytes).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+            TABS_NO_SAVE.store(false, std::sync::atomic::Ordering::Relaxed);
+            let tabs = parse_tabs(&String::from_utf8_lossy(&bytes));
+            if !tabs.is_empty() {
+                return tabs;
+            }
         }
         Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
-            PINS_NO_SAVE.store(true, std::sync::atomic::Ordering::Relaxed);
-            crate::util::log(&format!("pins.txt nicht lesbar ({e}) – Standardbelegung, Änderungen werden nicht gespeichert"));
+            TABS_NO_SAVE.store(true, std::sync::atomic::Ordering::Relaxed);
+            crate::util::log(&format!("tabs.txt nicht lesbar ({e}) – Standardbelegung, Änderungen werden nicht gespeichert"));
         }
         _ => {}
     }
-    default_pins(apps.iter().map(|a| (a.name.as_str(), a.id.as_str())))
+    default_tabs(apps)
+}
+
+/// Angeheftete Apps des aktiven Tabs nachziehen: `pin_idx` zeigt auf `apps`.
+fn refresh_pins(st: &mut State) {
+    let pins: Vec<String> = st.tab_pins().to_vec();
+    st.pin_idx = pins.iter().filter_map(|id| st.apps.iter().position(|a| &a.id == id)).collect();
+}
+
+/// Tab auswählen und das Raster darauf umstellen.
+fn select_tab(st: &mut State, i: usize) {
+    if st.tabs.is_empty() {
+        return;
+    }
+    st.tab = i.min(st.tabs.len() - 1);
+    refresh_pins(st);
 }
 
 // ------------------------------------------------------ Startzähler
@@ -530,20 +631,127 @@ fn count_launch(st: &mut State, id: &str) {
     }
 }
 
-fn save_pins(pins: &[String]) {
-    if PINS_NO_SAVE.load(std::sync::atomic::Ordering::Relaxed) {
-        crate::util::log("pins.txt war nicht lesbar – Anheftungen nicht gespeichert");
+fn recent_apps_path() -> Option<PathBuf> {
+    Some(data_dir()?.join("recent_apps.txt"))
+}
+
+/// Eine Zeile je Start: Kennung, Tabulator, Zeit in Sekunden seit 1970.
+fn parse_recent_apps(text: &str) -> Vec<(String, u64)> {
+    text.lines()
+        .filter_map(|l| {
+            let (id, t) = l.split_once('\t')?;
+            let id = id.trim();
+            (!id.is_empty()).then(|| (id.to_string(), t.trim().parse().unwrap_or(0)))
+        })
+        .collect()
+}
+
+fn format_recent_apps(items: &[(String, u64)]) -> String {
+    items.iter().map(|(id, t)| format!("{id}\t{t}\n")).collect()
+}
+
+fn load_recent_app_log() -> Vec<(String, u64)> {
+    recent_apps_path().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| parse_recent_apps(&t)).unwrap_or_default()
+}
+
+/// Start einer App vormerken: nach vorn, Doppelte weg, höchstens 24.
+fn note_app_launch(id: &str) {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let mut log = load_recent_app_log();
+    log.retain(|(i, _)| i != id);
+    log.insert(0, (id.to_string(), now));
+    log.truncate(24);
+    if let Some(p) = recent_apps_path() {
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(p, format_recent_apps(&log));
+    }
+}
+
+/// Kennungen der zuletzt benutzten Apps, wie Windows sie führt.
+fn registry_recent_ids() -> Vec<String> {
+    use windows_sys::Win32::System::Registry::{RegCloseKey, RegEnumValueW, RegOpenKeyExW, HKEY_CURRENT_USER, KEY_READ};
+    const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FeatureUsage\AppSwitched";
+    let mut out = Vec::new();
+    unsafe {
+        let k = crate::util::w16(KEY);
+        let mut hk = null_mut();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, k.as_ptr(), 0, KEY_READ, &mut hk) != 0 {
+            return out;
+        }
+        let mut name = [0u16; 512];
+        for i in 0..256u32 {
+            let mut n = name.len() as u32;
+            let r = RegEnumValueW(hk, i, name.as_mut_ptr(), &mut n, null(), null_mut(), null_mut(), null_mut());
+            if r != 0 {
+                break;
+            }
+            let s = String::from_utf16_lossy(&name[..n as usize]);
+            out.push(s);
+        }
+        RegCloseKey(hk);
+    }
+    out
+}
+
+/// Zuletzt verwendete Apps, neueste zuerst. Zeitpunkt je App: eigener Start,
+/// sonst die Änderungszeit ihrer Sprungliste (die App schreibt sie bei jedem
+/// Gebrauch). Windows' Liste gewechselter Apps kennt keine Zeit; sie ergänzt
+/// nur die Apps ohne Zeitpunkt.
+fn load_recent_apps(apps: &[App]) -> Vec<usize> {
+    use std::collections::{HashMap, HashSet};
+    let log: HashMap<String, u64> = load_recent_app_log().into_iter().map(|(id, t)| (id.to_lowercase(), t)).collect();
+    let mut by_exe: HashMap<String, usize> = HashMap::new();
+    for (i, a) in apps.iter().enumerate() {
+        if let Some(p) = unsafe { apps::target_path(a) } {
+            by_exe.insert(crate::bar::normalize_exe(&p), i);
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut timed: Vec<(u64, usize)> = Vec::new();
+    for (i, a) in apps.iter().enumerate() {
+        let mut t = log.get(&a.id.to_lowercase()).copied().unwrap_or(0);
+        if let Some(p) = crate::destlist::auto_path(&a.id) {
+            if let Ok(modified) = std::fs::metadata(p).and_then(|m| m.modified()) {
+                if let Ok(d) = modified.duration_since(SystemTime::UNIX_EPOCH) {
+                    t = t.max(d.as_secs());
+                }
+            }
+        }
+        if t > 0 {
+            seen.insert(i);
+            timed.push((t, i));
+        }
+    }
+    timed.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let mut out: Vec<usize> = timed.into_iter().map(|(_, i)| i).collect();
+    for name in registry_recent_ids() {
+        let hit = apps.iter().position(|a| a.id.eq_ignore_ascii_case(&name)).or_else(|| by_exe.get(&crate::bar::normalize_exe(&name)).copied());
+        if let Some(i) = hit {
+            if seen.insert(i) {
+                out.push(i);
+            }
+        }
+    }
+    out.truncate(24);
+    out
+}
+
+fn save_tabs(tabs: &[StartTab]) {
+    if TABS_NO_SAVE.load(std::sync::atomic::Ordering::Relaxed) {
+        crate::util::log("tabs.txt war nicht lesbar – Tabs nicht gespeichert");
         return;
     }
-    if let Some(p) = pins_path() {
-        if let Err(e) = crate::util::write_atomic(&p, pins.join("\n").as_bytes()) {
-            crate::util::log(&format!("pins.txt nicht speicherbar ({e})"));
+    if let Some(p) = tabs_path() {
+        if let Err(e) = crate::util::write_atomic(&p, format_tabs(tabs).as_bytes()) {
+            crate::util::log(&format!("tabs.txt nicht speicherbar ({e})"));
         }
     }
 }
 
-/// pins.txt war vorhanden, aber nicht lesbar: in dieser Sitzung nicht überschreiben.
-static PINS_NO_SAVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// tabs.txt war vorhanden, aber nicht lesbar: in dieser Sitzung nicht überschreiben.
+static TABS_NO_SAVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn ago(t: SystemTime) -> String {
     let s = SystemTime::now().duration_since(t).map(|d| d.as_secs()).unwrap_or(0);
@@ -556,11 +764,88 @@ fn ago(t: SystemTime) -> String {
     }
 }
 
-/// Zuletzt verwendete Dateien aus dem Recent-Ordner der Shell.
+fn recent_docs_path() -> Option<PathBuf> {
+    Some(data_dir()?.join("recent_docs.txt"))
+}
+
+/// Aus dem Startmenü geöffnete Dateien: eine Zeile je Datei, Pfad, Tabulator,
+/// Zeit in Sekunden seit 1970 (neueste zuerst).
+fn load_recent_docs() -> Vec<(String, u64)> {
+    recent_docs_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|text| {
+            text.lines()
+                .filter_map(|l| {
+                    let (path, t) = l.rsplit_once('\t')?;
+                    (!path.is_empty()).then(|| (path.to_string(), t.trim().parse().unwrap_or(0)))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Geöffnete Datei vormerken: nach vorn, Doppelte weg, höchstens 24.
+fn note_recent_doc(path: &str) {
+    if path.is_empty() {
+        return;
+    }
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let mut list = load_recent_docs();
+    list.retain(|(p, _)| !p.eq_ignore_ascii_case(path));
+    list.insert(0, (path.to_string(), now));
+    list.truncate(24);
+    if let Some(p) = recent_docs_path() {
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let text: String = list.iter().map(|(p, t)| format!("{p}\t{t}\n")).collect();
+        let _ = std::fs::write(p, text);
+    }
+}
+
+/// Zuletzt verwendete Dateien: aus dem eigenen Merkzettel (im Startmenü
+/// geöffnet), aus den Sprunglisten aller Apps und aus dem Recent-Ordner der
+/// Shell. Jedes Mal jüngste zuerst.
 fn load_recent() -> Vec<Entry> {
     if crate::settings::get().presentation {
         return Vec::new();
     }
+    let mut files: Vec<(SystemTime, PathBuf)> = Vec::new();
+    for (path, t) in crate::destlist::recent_paths(24) {
+        files.push((t, PathBuf::from(path)));
+    }
+    for (path, t) in load_recent_docs() {
+        let p = PathBuf::from(&path);
+        if p.exists() {
+            files.push((SystemTime::UNIX_EPOCH + Duration::from_secs(t), p));
+        }
+    }
+    for (t, p) in recent_links() {
+        files.push((t, p));
+    }
+    files.retain(|(_, p)| p.exists());
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut seen = std::collections::HashSet::new();
+    files.retain(|(_, p)| seen.insert(p.as_os_str().to_string_lossy().to_lowercase()));
+    files.truncate(24);
+    files
+        .into_iter()
+        .filter_map(|(t, p)| {
+            let title = p.file_name()?.to_string_lossy().into_owned();
+            let is_dir = p.is_dir();
+            Some(Entry {
+                title,
+                kind: if is_dir { t!("Ordner", "Folder") } else { t!("Datei", "File") },
+                sub: ago(t),
+                target: Target::Path(p.to_string_lossy().into_owned()),
+                glyph: Glyph::File,
+            })
+        })
+        .collect()
+}
+
+/// Verknüpfungen im Recent-Ordner der Shell, jüngste zuerst.
+fn recent_links() -> Vec<(SystemTime, PathBuf)> {
     let Ok(appdata) = std::env::var("APPDATA") else { return Vec::new() };
     let dir = Path::new(&appdata).join(r"Microsoft\Windows\Recent");
     let mut files: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(dir)
@@ -578,21 +863,24 @@ fn load_recent() -> Vec<Entry> {
         })
         .collect();
     files.sort_by(|a, b| b.0.cmp(&a.0));
-    files.truncate(60);
+    files.truncate(24);
     files
-        .into_iter()
-        .map(|(t, p)| Entry {
-            title: p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
-            kind: t!("Datei", "File"),
-            sub: ago(t),
-            target: Target::Path(p.to_string_lossy().into_owned()),
-            glyph: Glyph::File,
-        })
-        .collect()
+}
+
+
+/// Häkchen oder Plus vor einer App im Auswahlmodus.
+fn pin_mark(pins: &[String], id: &str) -> &'static str {
+    if pins.iter().any(|p| p == id) {
+        "✓"
+    } else {
+        "+"
+    }
 }
 
 fn rebuild(st: &mut State) {
     let mut rows = Vec::with_capacity(st.apps.len() + 30);
+    // Im Auswahlmodus zeigt jede Zeile, ob die App schon im aktiven Tab liegt.
+    let pick = if st.pick { Some(st.tab_pins().to_vec()) } else { None };
     let mut last = None;
     for (i, a) in st.apps.iter().enumerate() {
         let c = a.name.chars().next().map(|c| c.to_uppercase().next().unwrap_or(c)).unwrap_or('#');
@@ -601,9 +889,13 @@ fn rebuild(st: &mut State) {
             rows.push(Row::Header(letter.to_string()));
             last = Some(letter);
         }
+        let kind: &'static str = match &pick {
+            Some(pins) => pin_mark(pins, &a.id),
+            None => "",
+        };
         rows.push(Row::Item(Entry {
             title: a.name.clone(),
-            kind: "",
+            kind,
             sub: String::new(),
             target: Target::App(i),
             glyph: Glyph::App,
@@ -612,7 +904,7 @@ fn rebuild(st: &mut State) {
     st.all_rows = rows;
     st.exe_ids = None;
     st.app_keys.clear();
-    st.pin_idx = st.pins.iter().filter_map(|id| st.apps.iter().position(|a| &a.id == id)).collect();
+    refresh_pins(st);
 }
 
 /// App-Kennung (AppsFolder-ID) zu einer exe – unter dieser ID führt Windows
@@ -972,16 +1264,96 @@ unsafe fn draw_list(st: &mut State, dc: HDC, f: &Fonts, rows: &[Row], area: RECT
     RestoreDC(dc, saved);
 }
 
+/// Tab-Leiste: ein Reiter je Tab, dahinter „+“ für einen neuen Tab. Rechts
+/// bleibt Platz für „Alle Apps“. Gibt die Oberkante des Rasters zurück.
+unsafe fn draw_tabs(st: &mut State, dc: HDC, f: &Fonts, w: i32, top: i32) -> i32 {
+    let d = st.dpi;
+    let h = px(d, 32);
+    let pad = px(d, 12);
+    let gap = px(d, 4);
+    let left = px(d, PAD);
+    let plus_w = px(d, 28);
+    // Platz bis zum Pill „Alle Apps“.
+    let limit = w - px(d, PAD) - text_width(dc, t!("Alle Apps", "All apps"), f.small) - px(d, 40) - px(d, 16);
+    let widths: Vec<i32> = st.tabs.iter().map(|t| text_width(dc, &t.name, f.bold) + 2 * pad).collect();
+
+    // Zu viele Tabs: so viele zeigen, dass der aktive dabei ist.
+    let mut start = 0;
+    let mut end = st.tabs.len();
+    while end > start {
+        let total: i32 = widths[start..end].iter().sum::<i32>() + gap * (end - start - 1) as i32 + plus_w + gap;
+        if left + total <= limit {
+            break;
+        }
+        if start < st.tab {
+            start += 1;
+        } else if end > st.tab + 1 {
+            end -= 1;
+        } else {
+            break;
+        }
+    }
+
+    let mut x = left;
+    for i in start..end {
+        let r = RECT { left: x, top, right: x + widths[i], bottom: top + h };
+        let active = i == st.tab;
+        if active {
+            round(dc, &r, mix(BG, TEXT, 0.10), px(d, 6));
+        } else if inside(&r, st.mouse.0, st.mouse.1) {
+            round(dc, &r, HOVER, px(d, 6));
+        }
+        text(dc, &st.tabs[i].name, &r, if active { f.bold } else { f.normal }, if active { TEXT } else { SUBTEXT }, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        if active {
+            // Akzentlinie unter dem aktiven Tab, wie bei Windows 11.
+            let uw = (widths[i] - 2 * pad).max(px(d, 10));
+            let ul = r.left + (widths[i] - uw) / 2;
+            fill(dc, &RECT { left: ul, top: r.bottom - px(d, 3), right: ul + uw, bottom: r.bottom - px(d, 1) }, accent());
+        }
+        st.hits.push((r, Act::Tab(i)));
+        st.nodes.push((Focus::Tab(i), r));
+        x += widths[i] + gap;
+    }
+
+    let nr = RECT { left: x, top: top + px(d, 3), right: x + plus_w, bottom: top + h - px(d, 3) };
+    if inside(&nr, st.mouse.0, st.mouse.1) {
+        round(dc, &nr, HOVER, px(d, 6));
+    }
+    text(dc, "\u{E710}", &nr, f.icons_small, SUBTEXT, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    st.hits.push((nr, Act::NewTab));
+    top + h
+}
+
 unsafe fn draw_home(st: &mut State, dc: HDC, f: &Fonts, w: i32, top: i32, bottom: i32) {
     let d = st.dpi;
-    let head = RECT { left: px(d, PAD + 12), top, right: w / 2, bottom: top + px(d, 28) };
-    text(dc, t!("Angeheftet", "Pinned"), &head, f.bold, TEXT, LINE);
+    let tabs_bottom = draw_tabs(st, dc, f, w, top);
     pill(st, dc, f, t!("Alle Apps", "All apps"), "\u{E76C}", false, w - px(d, PAD), top, Act::ShowAll);
 
-    let grid_top = top + px(d, 40);
+    let grid_top = tabs_bottom + px(d, 8);
     let cell_w = (w - 2 * px(d, PAD)) / COLS as i32;
     let cell_h = px(d, 84);
-    let pins: Vec<usize> = st.pin_idx.iter().copied().take(COLS * PIN_ROWS).collect();
+    // Platz für die zuletzt verwendeten Dateien frei halten: sonst fällt der
+    // Abschnitt auf kleineren Bildschirmen ganz weg. Die Kacheln weichen dann.
+    let file_row = px(d, 44);
+    let reserve = if st.recent.is_empty() { 0 } else { px(d, 28) + 2 * file_row };
+    let max_rows = ((bottom - grid_top - reserve) / cell_h).clamp(1, PIN_ROWS as i32);
+    let pins: Vec<usize> = st.pin_idx.iter().copied().take(COLS * max_rows as usize).collect();
+    let mut grid_bottom = grid_top + max_rows * cell_h;
+    if pins.is_empty() {
+        // Leerer Tab: sagen, wie Apps hineinkommen, und einen Knopf anbieten.
+        let hint = RECT { left: px(d, PAD), top: grid_top + px(d, 12), right: w - px(d, PAD), bottom: grid_top + px(d, 50) };
+        text(dc, t!("Dieser Tab ist noch leer.", "This tab is empty."), &hint, f.normal, SUBTEXT, DT_CENTER | DT_WORDBREAK);
+        let label = t!("Apps hinzufügen", "Add apps");
+        let bw = text_width(dc, label, f.normal) + px(d, 52);
+        let br = RECT { left: (w - bw) / 2, top: grid_top + px(d, 58), right: (w + bw) / 2, bottom: grid_top + px(d, 58 + 34) };
+        let hov = inside(&br, st.mouse.0, st.mouse.1);
+        round(dc, &br, if hov { ACTIVE } else { FIELD }, px(d, 8));
+        outline(dc, &br, BORDER, px(d, 8));
+        text(dc, label, &RECT { left: br.left + px(d, 14), ..br }, f.normal, TEXT, LINE);
+        text(dc, "\u{E710}", &RECT { right: br.right - px(d, 12), ..br }, f.icons_small, accent(), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        st.hits.push((br, Act::AddApps));
+        grid_bottom = grid_top + px(d, 106);
+    }
     for (n, &i) in pins.iter().enumerate() {
         let (c, r) = ((n % COLS) as i32, (n / COLS) as i32);
         let cell = RECT {
@@ -1008,36 +1380,67 @@ unsafe fn draw_home(st: &mut State, dc: HDC, f: &Fonts, w: i32, top: i32, bottom
         st.nodes.push((Focus::Pinned(n), cell));
     }
 
-    // Empfohlen: zuletzt verwendete Dateien, zwei Spalten.
-    let rec_top = grid_top + PIN_ROWS as i32 * cell_h + px(d, 20);
-    if rec_top + px(d, 40) >= bottom {
-        return;
-    }
-    text(dc, t!("Empfohlen", "Recommended"), &RECT { left: px(d, PAD + 12), top: rec_top, right: w, bottom: rec_top + px(d, 28) }, f.bold, TEXT, LINE);
-    let item_top = rec_top + px(d, 40);
-    let col_w = (w - 2 * px(d, PAD)) / 2;
-    let row_h = px(d, 56);
-    let rows = ((bottom - item_top) / row_h).max(0) as usize;
-    let recent: Vec<Entry> = st.recent.iter().take(rows * 2).cloned().collect();
-    for (n, e) in recent.iter().enumerate() {
-        let (c, r) = ((n % 2) as i32, (n / 2) as i32);
-        let cell = RECT {
-            left: px(d, PAD) + c * col_w,
-            top: item_top + r * row_h,
-            right: px(d, PAD) + (c + 1) * col_w - px(d, 8),
-            bottom: item_top + (r + 1) * row_h - px(d, 4),
-        };
-        if inside(&cell, st.mouse.0, st.mouse.1) {
-            round(dc, &cell, HOVER, px(d, 6));
+    let mut y = grid_bottom + px(d, 14);
+    // Zuletzt verwendete Apps: eine Reihe kleiner Kacheln.
+    if !st.recent_apps.is_empty() && y + px(d, 28) < bottom {
+        text(dc, t!("Zuletzt verwendete Apps", "Recent apps"), &RECT { left: px(d, PAD + 12), top: y, right: w, bottom: y + px(d, 24) }, f.bold, TEXT, LINE);
+        y += px(d, 30);
+        let tw = (w - 2 * px(d, PAD)) / COLS as i32;
+        let list: Vec<usize> = st.recent_apps.iter().copied().take(COLS).collect();
+        for (n, &i) in list.iter().enumerate() {
+            let cell = RECT {
+                left: px(d, PAD) + n as i32 * tw,
+                top: y,
+                right: px(d, PAD) + (n as i32 + 1) * tw,
+                bottom: y + px(d, 64),
+            };
+            if inside(&cell, st.mouse.0, st.mouse.1) {
+                round(dc, &cell, HOVER, px(d, 6));
+            }
+            let e = Entry {
+                title: st.apps[i].name.clone(),
+                kind: "",
+                sub: String::new(),
+                target: Target::App(i),
+                glyph: Glyph::App,
+            };
+            let is = px(d, 26);
+            draw_icon(st, dc, f, &e, cell.left + (tw - is) / 2, cell.top + px(d, 8), is);
+            let tr = RECT { left: cell.left + px(d, 4), top: cell.top + px(d, 40), right: cell.right - px(d, 4), bottom: cell.bottom - px(d, 2) };
+            text(dc, &e.title, &tr, f.small, TEXT, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            st.hits.push((cell, Act::Open(e.target)));
+            st.nodes.push((Focus::RecApp(n), cell));
         }
-        let is = px(d, 32);
-        draw_icon(st, dc, f, e, cell.left + px(d, 12), cell.top + (cell.bottom - cell.top - is) / 2, is);
-        let tr = RECT { left: cell.left + px(d, 56), right: cell.right - px(d, 8), ..cell };
-        let mid = (cell.top + cell.bottom) / 2;
-        text(dc, &e.title, &RECT { bottom: mid + px(d, 1), ..tr }, f.normal, TEXT, LINE);
-        text(dc, &e.sub, &RECT { top: mid + px(d, 1), ..tr }, f.small, SUBTEXT, LINE);
-        st.hits.push((cell, Act::Open(e.target.clone())));
-        st.nodes.push((Focus::Rec(n), cell));
+        y += px(d, 70);
+    }
+    // Zuletzt verwendete Dateien: zwei Spalten.
+    if !st.recent.is_empty() && y + px(d, 28) < bottom {
+        text(dc, t!("Zuletzt verwendete Dateien", "Recent files"), &RECT { left: px(d, PAD + 12), top: y, right: w, bottom: y + px(d, 24) }, f.bold, TEXT, LINE);
+        y += px(d, 28);
+        let col_w = (w - 2 * px(d, PAD)) / 2;
+        let row_h = px(d, 44);
+        let rows = ((bottom - y) / row_h).max(0) as usize;
+        let recent: Vec<Entry> = st.recent.iter().take(rows * 2).cloned().collect();
+        for (n, e) in recent.iter().enumerate() {
+            let (c, r) = ((n % 2) as i32, (n / 2) as i32);
+            let cell = RECT {
+                left: px(d, PAD) + c * col_w,
+                top: y + r * row_h,
+                right: px(d, PAD) + (c + 1) * col_w - px(d, 8),
+                bottom: y + (r + 1) * row_h - px(d, 4),
+            };
+            if inside(&cell, st.mouse.0, st.mouse.1) {
+                round(dc, &cell, HOVER, px(d, 6));
+            }
+            let is = px(d, 24);
+            draw_icon(st, dc, f, e, cell.left + px(d, 10), cell.top + (cell.bottom - cell.top - is) / 2, is);
+            let tr = RECT { left: cell.left + px(d, 44), right: cell.right - px(d, 8), ..cell };
+            let mid = (cell.top + cell.bottom) / 2;
+            text(dc, &e.title, &RECT { bottom: mid + px(d, 1), ..tr }, f.normal, TEXT, LINE);
+            text(dc, &e.sub, &RECT { top: mid + px(d, 1), ..tr }, f.small, SUBTEXT, LINE);
+            st.hits.push((cell, Act::Open(e.target.clone())));
+            st.nodes.push((Focus::Rec(n), cell));
+        }
     }
 }
 
@@ -1113,8 +1516,16 @@ unsafe fn draw(st: &mut State, dc: HDC, w: i32, h: i32) {
     } else if st.view == View::Answer {
         draw_answer(st, dc, &f, w, body_top, body_bottom - px(d, 8));
     } else if st.view == View::All {
-        text(dc, t!("Alle Apps", "All apps"), &RECT { left: px(d, PAD + 12), top: body_top, right: w / 2, bottom: body_top + px(d, 28) }, f.bold, TEXT, LINE);
-        pill(st, dc, &f, t!("Zurück", "Back"), "\u{E76B}", true, w - px(d, PAD), body_top, Act::ShowHome);
+        if st.pick {
+            let name = st.tabs.get(st.tab).map(|t| t.name.clone()).unwrap_or_default();
+            text(dc, &tf!("Apps zu „{name}“ hinzufügen", "Add apps to \"{name}\""), &RECT { left: px(d, PAD + 12), top: body_top, right: w - px(d, PAD) - px(d, 140), bottom: body_top + px(d, 28) }, f.bold, TEXT, LINE);
+            pill(st, dc, &f, t!("Fertig", "Done"), "\u{E73E}", false, w - px(d, PAD), body_top, Act::EndPick);
+        } else {
+            text(dc, t!("Alle Apps", "All apps"), &RECT { left: px(d, PAD + 12), top: body_top, right: w / 3, bottom: body_top + px(d, 28) }, f.bold, TEXT, LINE);
+            let back = pill(st, dc, &f, t!("Zurück", "Back"), "\u{E76B}", true, w - px(d, PAD), body_top, Act::ShowHome);
+            // Weg in den Auswahlmodus: Apps an den aktiven Tab anhängen.
+            pill(st, dc, &f, t!("Zu Tab hinzufügen", "Add to tab"), "\u{E710}", false, back - px(d, 8), body_top, Act::AddApps);
+        }
         let rows = std::mem::take(&mut st.all_rows);
         let area = RECT { left: 0, top: body_top + px(d, 40), right: w, bottom: body_bottom - px(d, 8) };
         draw_list(st, dc, &f, &rows, area, None, Focus::List);
@@ -1210,6 +1621,10 @@ unsafe fn show() {
             st.dpi = dpi;
         }
         st.recent = recent;
+        let apps = std::mem::take(&mut st.apps);
+        st.recent_apps = load_recent_apps(&apps);
+        st.apps = apps;
+        st.pick = false;
         st.query.clear();
         st.select_all = false;
         st.results.clear();
@@ -1363,18 +1778,77 @@ unsafe fn open(t: Target) {
         ask(q);
         return;
     }
+    // Auswahlmodus: Klick auf eine App hängt sie an den aktiven Tab an.
+    if with(|st| st.pick).unwrap_or(false) {
+        if let Target::App(i) = t {
+            toggle_in_tab(i);
+            return;
+        }
+    }
     hide();
     match t {
         Target::App(_) => {
             if let Some(id) = app_id {
                 with(|st| count_launch(st, &id));
+                note_app_launch(&id);
                 apps::launch(&id);
             }
         }
-        Target::Path(p) => shell_open(&p, "", SW_SHOWNORMAL),
+        Target::Path(p) => {
+            note_recent_doc(&p);
+            shell_open(&p, "", SW_SHOWNORMAL);
+        }
         Target::Uri(u) => shell_open(&u, "", SW_SHOWNORMAL),
         Target::Ask(_) => {}
     }
+}
+
+/// App im aktiven Tab an- oder abwählen (Auswahlmodus).
+unsafe fn toggle_in_tab(app: usize) {
+    let h = hwnd();
+    with(|st| {
+        let Some(a) = st.apps.get(app) else { return };
+        let id = a.id.clone();
+        let tab = st.tab.min(st.tabs.len().saturating_sub(1));
+        if let Some(tab) = st.tabs.get_mut(tab) {
+            if let Some(pos) = tab.pins.iter().position(|p| p == &id) {
+                tab.pins.remove(pos);
+            } else {
+                tab.pins.push(id);
+            }
+        }
+        save_tabs(&st.tabs);
+        rebuild(st);
+    });
+    InvalidateRect(h, null(), 0);
+}
+
+/// Auswahlmodus einschalten: „Alle Apps“ mit Häkchen für den aktiven Tab.
+unsafe fn start_pick(hwnd: HWND) {
+    with(|st| {
+        st.pick = true;
+        st.view = View::All;
+        st.query.clear();
+        st.results.clear();
+        st.select_all = false;
+        st.scroll = 0;
+        rebuild(st);
+        st.focus = Focus::List(st.last_list.min(item_count(&st.all_rows).saturating_sub(1)));
+    });
+    raise_focus(hwnd, with(|st| st.focus).unwrap_or(Focus::Search));
+    InvalidateRect(hwnd, null(), 0);
+}
+
+/// Auswahlmodus verlassen und zurück zur Startseite des aktiven Tabs.
+unsafe fn end_pick(hwnd: HWND) {
+    with(|st| {
+        st.pick = false;
+        rebuild(st);
+        show_view(st, View::Home);
+        st.focus = if st.tabs.is_empty() { Focus::Search } else { Focus::Tab(st.tab.min(st.tabs.len() - 1)) };
+    });
+    raise_focus(hwnd, with(|st| st.focus).unwrap_or(Focus::Search));
+    InvalidateRect(hwnd, null(), 0);
 }
 
 /// Frage stellen – neu oder als Folgefrage im laufenden Chat; die Antwort
@@ -1656,17 +2130,25 @@ unsafe fn draw_answer(st: &mut State, dc: HDC, f: &Fonts, w: i32, top: i32, bott
     st.chat_layout = Some((key, layout));
 }
 
-/// Rechtsklick auf eine App: anheften (Start/Taskleiste), als Admin starten,
+/// Kennung des Tab-Menüpunkts `i` (Menü-IDs für „An Tab anheften“).
+const TAB_MENU: usize = 10;
+
+/// Rechtsklick auf eine App: anheften (Tab/Taskleiste), als Admin starten,
 /// Speicherort öffnen, deinstallieren.
 unsafe fn app_menu(hwnd: HWND, app: usize) {
-    let Some((id, pinned, exe)) = with(|st| {
+    let Some((id, pinned, exe, tabs)) = with(|st| {
         let a = st.apps.get(app)?;
-        Some((a.id.clone(), st.pins.contains(&a.id), apps::target_path(a)))
+        let tabs: Vec<(String, bool)> = st.tabs.iter().map(|t| (t.name.clone(), t.pins.contains(&a.id))).collect();
+        Some((a.id.clone(), st.tab_pins().contains(&a.id), apps::target_path(a), tabs))
     })
     .flatten() else {
         return;
     };
-    let mut items = vec![Item::Cmd(1, if pinned { t!("Von Start lösen", "Unpin from Start") } else { t!("An Start anheften", "Pin to Start") })];
+    let mut items = vec![Item::Cmd(1, if pinned { t!("Von diesem Tab lösen", "Unpin from this tab") } else { t!("An diesen Tab anheften", "Pin to this tab") })];
+    if !tabs.is_empty() {
+        let sub: Vec<Item> = tabs.iter().enumerate().map(|(i, (name, on))| Item::Check(TAB_MENU + i, name, *on)).collect();
+        items.push(Item::Sub(t!("An anderen Tab anheften", "Pin to another tab"), sub));
+    }
     if let Some(exe) = &exe {
         let on_bar = crate::bar::is_pinned(exe);
         items.push(Item::Cmd(2, if on_bar { t!("Von Taskleiste lösen", "Unpin from taskbar") } else { t!("An Taskleiste anheften", "Pin to taskbar") }));
@@ -1678,6 +2160,22 @@ unsafe fn app_menu(hwnd: HWND, app: usize) {
     items.push(Item::Cmd(5, t!("Deinstallieren", "Uninstall")));
     let cmd = menus::popup(hwnd, &items);
     let exe = exe.unwrap_or_default();
+    if (TAB_MENU..TAB_MENU + tabs.len()).contains(&cmd) {
+        // Anheften in einen bestimmten Tab (an/aus).
+        with(|st| {
+            if let Some(tab) = st.tabs.get_mut(cmd - TAB_MENU) {
+                if let Some(pos) = tab.pins.iter().position(|p| p == &id) {
+                    tab.pins.remove(pos);
+                } else {
+                    tab.pins.push(id.clone());
+                }
+            }
+            save_tabs(&st.tabs);
+            refresh_pins(st);
+        });
+        InvalidateRect(hwnd, null(), 0);
+        return;
+    }
     match cmd {
         2 => crate::bar::toggle_pin(&exe),
         3 => {
@@ -1696,16 +2194,44 @@ unsafe fn app_menu(hwnd: HWND, app: usize) {
     }
     if cmd == 1 {
         with(|st| {
-            if pinned {
-                st.pins.retain(|p| p != &id);
-            } else {
-                st.pins.push(id);
+            let tab = st.tab.min(st.tabs.len().saturating_sub(1));
+            if let Some(tab) = st.tabs.get_mut(tab) {
+                if pinned {
+                    tab.pins.retain(|p| p != &id);
+                } else {
+                    tab.pins.push(id);
+                }
             }
-            save_pins(&st.pins);
-            st.pin_idx = st.pins.iter().filter_map(|id| st.apps.iter().position(|a| &a.id == id)).collect();
+            save_tabs(&st.tabs);
+            refresh_pins(st);
         });
         InvalidateRect(hwnd, null(), 0);
     }
+}
+
+/// Neuer Tab: Namen aus einer kurzen Liste wählen (kein Eingabefeld nötig).
+unsafe fn new_tab(hwnd: HWND) {
+    let names = [
+        t!("Alltag", "Everyday"),
+        t!("Spiele", "Games"),
+        t!("Arbeit", "Work"),
+        t!("Musik & Video", "Music & video"),
+        t!("Sonstiges", "Other"),
+    ];
+    let items: Vec<Item> = names.iter().enumerate().map(|(i, n)| Item::Cmd(i + 1, *n)).collect();
+    let cmd = menus::popup(hwnd, &items);
+    if cmd == 0 || cmd > names.len() {
+        return;
+    }
+    with(|st| {
+        st.tabs.push(StartTab { name: names[cmd - 1].to_string(), pins: Vec::new() });
+        let i = st.tabs.len() - 1;
+        st.tab = i;
+        refresh_pins(st);
+        save_tabs(&st.tabs);
+    });
+    // Leerer Tab: gleich die Auswahl öffnen, damit Apps hineinkommen.
+    start_pick(hwnd);
 }
 
 fn hit(st: &State, x: i32, y: i32) -> Option<Act> {
@@ -1972,6 +2498,9 @@ fn sections(st: &State) -> Vec<Focus> {
     } else {
         v.push(Focus::Search);
         v.push(Focus::Pill);
+        if !st.tabs.is_empty() {
+            v.push(Focus::Tab(st.tab.min(st.tabs.len() - 1)));
+        }
         match st.view {
             View::All => {
                 let n = item_count(&st.all_rows);
@@ -1982,6 +2511,9 @@ fn sections(st: &State) -> Vec<Focus> {
             _ => {
                 if pinned_count(st) > 0 {
                     v.push(Focus::Pinned(0));
+                }
+                if rec_app_count(st) > 0 {
+                    v.push(Focus::RecApp(0));
                 }
                 if rec_count(st) > 0 {
                     v.push(Focus::Rec(0));
@@ -1999,7 +2531,7 @@ fn same_section(a: Focus, b: Focus) -> bool {
     use Focus::*;
     match (a, b) {
         (Search | Result(_), Search | Result(_)) => true,
-        (Pinned(_), Pinned(_)) | (Rec(_), Rec(_)) | (List(_), List(_)) => true,
+        (Pinned(_), Pinned(_)) | (RecApp(_), RecApp(_)) | (Rec(_), Rec(_)) | (List(_), List(_)) => true,
         _ => a == b,
     }
 }
@@ -2008,7 +2540,13 @@ fn pinned_count(st: &State) -> usize {
     st.pin_idx.len().min(COLS * PIN_ROWS)
 }
 
-/// Sichtbare Einträge unter „Empfohlen“ (so viele, wie zuletzt Platz hatten).
+/// Sichtbare Einträge unter „Zuletzt verwendete Apps“.
+fn rec_app_count(st: &State) -> usize {
+    st.nodes.iter().filter(|(f, _)| matches!(f, Focus::RecApp(_))).count()
+}
+
+/// Sichtbare Einträge unter „Zuletzt verwendete Dateien“ (so viele, wie
+/// zuletzt Platz hatten).
 fn rec_count(st: &State) -> usize {
     st.nodes.iter().filter(|(f, _)| matches!(f, Focus::Rec(_))).count()
 }
@@ -2046,12 +2584,14 @@ fn nav_target(st: &State, vk: u16, shift: bool) -> Option<Focus> {
         };
     }
     let all = st.view == View::All;
-    let (np, nr, nl) = (pinned_count(st), rec_count(st), item_count(&st.all_rows));
+    let (np, na, nr, nl, nt) = (pinned_count(st), rec_app_count(st), rec_count(st), item_count(&st.all_rows), st.tabs.len());
     // Erstes Element unter dem Suchfeld bzw. letztes über der Fußleiste.
     let first_body = if all {
         (nl > 0).then_some(List(0))
     } else if np > 0 {
         Some(Pinned(0))
+    } else if na > 0 {
+        Some(RecApp(0))
     } else {
         (nr > 0).then_some(Rec(0))
     };
@@ -2059,6 +2599,8 @@ fn nav_target(st: &State, vk: u16, shift: bool) -> Option<Focus> {
         (nl > 0).then_some(List(st.last_list.min(nl.saturating_sub(1))))
     } else if nr > 0 {
         Some(Rec(0))
+    } else if na > 0 {
+        Some(RecApp(0))
     } else {
         (np > 0).then_some(Pinned(0))
     };
@@ -2069,9 +2611,19 @@ fn nav_target(st: &State, vk: u16, shift: bool) -> Option<Focus> {
         (Pinned(i), d) => match grid_move(i, np, COLS, d) {
             Some(j) => Some(Pinned(j)),
             None => match d {
-                Dir::Up => Some(Search),
+                Dir::Up => Some(if nt > 0 { Tab(st.tab.min(nt - 1)) } else { Search }),
                 // Spalte ungefähr mitnehmen: oben 6 Spalten, unten 2.
+                Dir::Down if na > 0 => Some(RecApp((i % COLS).min(na - 1))),
                 Dir::Down if nr > 0 => Some(Rec(((i % COLS) * 2 / COLS).min(nr - 1))),
+                Dir::Down => Some(Account),
+                _ => None,
+            },
+        },
+        (RecApp(i), d) => match grid_move(i, na, COLS, d) {
+            Some(j) => Some(RecApp(j)),
+            None => match d {
+                Dir::Up => Some(if nt > 0 { Tab(st.tab.min(nt - 1)) } else { Search }),
+                Dir::Down if nr > 0 => Some(Rec(0)),
                 Dir::Down => Some(Account),
                 _ => None,
             },
@@ -2079,6 +2631,7 @@ fn nav_target(st: &State, vk: u16, shift: bool) -> Option<Focus> {
         (Rec(i), d) => match grid_move(i, nr, 2, d) {
             Some(j) => Some(Rec(j)),
             None => match d {
+                Dir::Up if na > 0 => Some(RecApp(((i % 2) * COLS / 2).min(na - 1))),
                 Dir::Up if np > 0 => {
                     let last_row = (np - 1) / COLS;
                     Some(Pinned((last_row * COLS + (i % 2) * COLS / 2).min(np - 1)))
@@ -2088,6 +2641,11 @@ fn nav_target(st: &State, vk: u16, shift: bool) -> Option<Focus> {
                 _ => None,
             },
         },
+        // Tab-Leiste: links/rechts wechselt den Tab, runter ins Raster.
+        (Tab(i), Dir::Left) => i.checked_sub(1).map(Tab),
+        (Tab(i), Dir::Right) => (i + 1 < nt).then_some(Tab(i + 1)),
+        (Tab(_), Dir::Up) => Some(Search),
+        (Tab(_), Dir::Down) => first_body.or(Some(Account)),
         (List(i), Dir::Up) => Some(if i == 0 { Search } else { List(i - 1) }),
         (List(i), Dir::Down) => Some(if i + 1 < nl { List(i + 1) } else { Account }),
         (Account, Dir::Right) => Some(Power),
@@ -2125,6 +2683,8 @@ fn set_focus(st: &mut State, f: Focus) {
             st.last_list = i;
             scroll_into_view(st, true, i);
         }
+        // Tab wechseln, damit das Raster gleich den Inhalt zeigt.
+        Focus::Tab(i) => select_tab(st, i),
         _ => {}
     }
 }
@@ -2132,7 +2692,9 @@ fn set_focus(st: &mut State, f: Focus) {
 /// Fokus nach einem Neuladen gültig halten.
 fn clamp_focus(st: &mut State) {
     let ok = match st.focus {
+        Focus::Tab(i) => i < st.tabs.len(),
         Focus::Pinned(i) => i < pinned_count(st),
+        Focus::RecApp(i) => i < st.recent_apps.len(),
         Focus::Rec(i) => i < st.recent.len(),
         Focus::List(i) => i < item_count(&st.all_rows),
         Focus::Result(i) => i < st.results.len(),
@@ -2151,6 +2713,10 @@ fn show_view(st: &mut State, view: View) {
         st.input.clear();
         st.chat_layout = None;
     }
+    if view == View::Home && st.pick {
+        st.pick = false;
+        rebuild(st);
+    }
     st.view = view;
     st.scroll = 0;
     st.last_list = 0;
@@ -2160,6 +2726,7 @@ fn show_view(st: &mut State, view: View) {
 fn focus_target(st: &State, f: Focus) -> Option<Target> {
     match f {
         Focus::Pinned(i) => st.pin_idx.get(i).map(|&a| Target::App(a)),
+        Focus::RecApp(i) => st.recent_apps.get(i).map(|&a| Target::App(a)),
         Focus::Rec(i) => st.recent.get(i).map(|e| e.target.clone()),
         Focus::List(i) => nth_item(&st.all_rows, i).map(|e| e.target.clone()),
         Focus::Result(i) => nth_item(&st.results, i).map(|e| e.target.clone()),
@@ -2181,6 +2748,10 @@ unsafe fn activate(hwnd: HWND, f: Focus) {
                 st.focus = Focus::Pill;
             });
             raise_focus(hwnd, Focus::Pill);
+        }
+        Focus::Tab(i) => {
+            with(|st| select_tab(st, i));
+            raise_focus(hwnd, f);
         }
         Focus::Account => {
             if menus::account_menu(hwnd) {
@@ -2242,6 +2813,9 @@ unsafe fn on_key(hwnd: HWND, vk: u16) -> bool {
                         crate::ai::cancel();
                     }
                     st.query.clear();
+                    if std::mem::take(&mut st.pick) {
+                        rebuild(st);
+                    }
                     st.view = View::Home;
                     st.scroll = 0;
                 }
@@ -2333,7 +2907,9 @@ fn node_name(st: &State, f: Focus) -> String {
             }
         }
         Focus::Pill => if st.view == View::All { t!("Zurück", "Back") } else { t!("Alle Apps", "All apps") }.to_string(),
+        Focus::Tab(i) => st.tabs.get(i).map(|t| format!("{}, {}", t.name, t!("Tab", "Tab"))).unwrap_or_default(),
         Focus::Pinned(i) => st.pin_idx.get(i).and_then(|&a| st.apps.get(a)).map(|a| a.name.clone()).unwrap_or_default(),
+        Focus::RecApp(i) => st.recent_apps.get(i).and_then(|&a| st.apps.get(a)).map(|a| a.name.clone()).unwrap_or_default(),
         Focus::Rec(i) => st.recent.get(i).map(entry).unwrap_or_default(),
         Focus::List(i) => nth_item(&st.all_rows, i).map(entry).unwrap_or_default(),
         Focus::Result(i) => nth_item(&st.results, i).map(|e| if e.kind.is_empty() { entry(e) } else { format!("{}, {}", entry(e), e.kind) }).unwrap_or_default(),
@@ -2364,7 +2940,7 @@ pub fn ui_nodes() -> Vec<UiNode> {
                 name: node_name(st, f),
                 role: match f {
                     Focus::Search => Role::Edit,
-                    Focus::Pill | Focus::Account | Focus::Power => Role::Button,
+                    Focus::Pill | Focus::Account | Focus::Power | Focus::Tab(_) => Role::Button,
                     _ => Role::ListItem,
                 },
                 rect: RECT { left: r.left + origin.x, top: r.top + origin.y, right: r.right + origin.x, bottom: r.bottom + origin.y },
@@ -2426,7 +3002,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_ERASEBKGND => 1,
         WM_ACTIVATE => {
-            if (wp & 0xffff) as u32 == WA_INACTIVE {
+            // Solange ein eigenes Menü davor offen ist, bleibt das Startmenü
+            // stehen; es holt sich den Fokus danach zurück.
+            if (wp & 0xffff) as u32 == WA_INACTIVE && !menus::menu_open() {
                 hide();
             }
             0
@@ -2562,6 +3140,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         st.focus = Focus::Search;
                     });
                 }
+                Some(Act::Tab(i)) => {
+                    with(|st| {
+                        st.kb = false;
+                        select_tab(st, i);
+                        st.focus = Focus::Tab(st.tab);
+                    });
+                    raise_focus(hwnd, Focus::Tab(with(|st| st.tab).unwrap_or(0)));
+                }
+                Some(Act::NewTab) => {
+                    new_tab(hwnd);
+                }
+                Some(Act::AddApps) => start_pick(hwnd),
+                Some(Act::EndPick) => end_pick(hwnd),
                 Some(Act::NewChat) => {
                     with(new_chat);
                 }
@@ -2684,8 +3275,8 @@ pub unsafe fn create(inst: HINSTANCE) {
     DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border as *const _ as _, 4);
 
     let apps = apps::enumerate();
-    let pins = load_pins(&apps);
-    let mut st = State::new(apps, pins, load_launches());
+    let tabs = load_tabs(&apps);
+    let mut st = State::new(apps, tabs, load_launches());
     rebuild(&mut st);
     STATE.with(|s| *s.borrow_mut() = Some(st));
     HWND_START.store(hwnd, Ordering::Relaxed);
@@ -2836,6 +3427,58 @@ mod tests {
         let mut hits = vec![hit("Paint 3D", 0, 0, 0), hit("Paint", 0, 0, 0)];
         sort_hits(&mut hits);
         assert_eq!(hits[0].entry.title, "Paint");
+    }
+
+    #[test]
+    fn tabs_file_round_trip() {
+        let tabs = parse_tabs("Start\ta\tb\nSpiele\n\n");
+        assert_eq!(tabs.len(), 2);
+        assert_eq!(tabs[0].name, "Start");
+        assert_eq!(tabs[0].pins, vec!["a", "b"]);
+        assert_eq!(tabs[1].name, "Spiele");
+        assert!(tabs[1].pins.is_empty());
+        assert_eq!(format_tabs(&tabs), "Start\ta\tb\nSpiele\n");
+        assert_eq!(parse_tabs(&format_tabs(&tabs)), tabs);
+    }
+
+    #[test]
+    fn recent_apps_file_round_trip() {
+        let log = vec![("a".to_string(), 10u64), ("b".to_string(), 5)];
+        assert_eq!(parse_recent_apps(&format_recent_apps(&log)), log);
+        // Kaputte Zeilen fallen weg, eine fehlende Zeit wird zu 0.
+        let p = parse_recent_apps("\nohne-tab\nx\tleer\ny\t7\n");
+        assert_eq!(p, vec![("x".to_string(), 0), ("y".to_string(), 7)]);
+    }
+
+    #[test]
+    fn pick_marks_show_the_tab() {
+        let pins = vec!["a".to_string()];
+        assert_eq!(pin_mark(&pins, "a"), "✓");
+        assert_eq!(pin_mark(&pins, "b"), "+");
+        assert_eq!(pin_mark(&[], "a"), "+");
+    }
+
+    #[test]
+    fn tabs_switch_grid() {
+        let mut st = home_state();
+        st.tabs = vec![
+            StartTab { name: "Start".into(), pins: Vec::new() },
+            StartTab { name: "Spiele".into(), pins: Vec::new() },
+            StartTab { name: "Arbeit".into(), pins: Vec::new() },
+        ];
+        // Hoch aus der ersten Kachelreihe landet in der Tab-Leiste.
+        st.focus = Focus::Pinned(0);
+        assert_eq!(nav_target(&st, VK_UP, false), Some(Focus::Tab(0)));
+        // Links/rechts wechselt den Tab, am Ende nicht weiter.
+        st.focus = Focus::Tab(0);
+        assert_eq!(nav_target(&st, VK_RIGHT, false), Some(Focus::Tab(1)));
+        st.focus = Focus::Tab(1);
+        assert_eq!(nav_target(&st, VK_RIGHT, false), Some(Focus::Tab(2)));
+        st.focus = Focus::Tab(2);
+        assert_eq!(nav_target(&st, VK_RIGHT, false), None);
+        assert_eq!(nav_target(&st, VK_LEFT, false), Some(Focus::Tab(1)));
+        // Hoch aus der Tab-Leiste ins Suchfeld.
+        assert_eq!(nav_target(&st, VK_UP, false), Some(Focus::Search));
     }
 
     #[test]

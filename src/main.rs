@@ -115,6 +115,14 @@ fn main() {
             }
             return;
         }
+        // Diagnose: das Energie-Menü zeichnen und als Bild ablegen
+        // (%APPDATA%\Lightbar\menu-test.bmp), ohne Fenster.
+        if std::env::args().nth(1).as_deref() == Some("--menu-test") {
+            if let Some(p) = menus::save_picture() {
+                util::log(&format!("Menü-Prüfbild: {}", p.display()));
+            }
+            return;
+        }
         // KI einrichten: --ai-setup <url> <key> [model] (Schlüssel landet nur in ai.txt).
         if std::env::args().nth(1).as_deref() == Some("--ai-setup") {
             let a: Vec<String> = std::env::args().skip(2).collect();
