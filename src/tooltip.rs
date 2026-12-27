@@ -24,9 +24,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_PAINT => {
             let (text_s, font, dpi) = TIP.with(|t| t.borrow().clone());
             paint_buffered(hwnd, |dc, w, h| {
-                fill(dc, &RECT { left: 0, top: 0, right: w, bottom: h }, rgb(43, 43, 43));
+                fill(dc, &RECT { left: 0, top: 0, right: w, bottom: h }, pal().panel);
                 let r = RECT { left: px(dpi, 10), top: px(dpi, 6), right: w - px(dpi, 10), bottom: h - px(dpi, 6) };
-                text(dc, &text_s, &r, font, TEXT, DT_LEFT | DT_TOP | DT_WORDBREAK);
+                text(dc, &text_s, &r, font, pal().text, DT_LEFT | DT_TOP | DT_WORDBREAK);
             });
             0
         }
@@ -55,7 +55,7 @@ pub unsafe fn create(inst: HINSTANCE) {
     );
     crate::anim::make_opaque(hwnd);
     let round_pref: u32 = 2;
-    let border = BORDER;
+    let border = pal().border;
     DwmSetWindowAttribute(hwnd, 33, &round_pref as *const _ as _, 4);
     DwmSetWindowAttribute(hwnd, 34, &border as *const _ as _, 4);
     HWND_TIP.store(hwnd, Ordering::Relaxed);

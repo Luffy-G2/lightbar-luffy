@@ -105,7 +105,24 @@ Behavior that is easy to break, and the reason for each rule:
   correctly (`docked_correctly`). Before, every setting-change message re-docked
   it. Each re-dock is logged as `Zweitleiste neu angedockt`.
 
-### 7. Small additions
+### 7. Color themes (`src/theme.rs`, `src/settings.rs`)
+
+`theme=<name>` in `settings.txt` picks a palette for bar, Start page, menus,
+quick settings, calendar, previews and tooltips. Values: `dark` (default and the
+old look), `oled`, `midnight`, `nord`, `light`. Unknown names fall back to `dark`.
+
+- Palettes live in `theme.rs` as `Palette` structs (`bg, panel, field, border,
+  hover, active, dim, text, sub`). `theme::pal()` returns the active one.
+- `util.rs` re-exports `pal`; the old constants `BG`, `TEXT`, `HOVER` … are gone.
+  Code reads `pal().bg`, `pal().text`, … instead. Do not add fixed colors for
+  surfaces; use the palette so light themes keep working.
+- `settings::load` and `settings::update` call `theme::set`, so the theme changes
+  with the normal 30-second reload. `apply_style` also repaints the Start page.
+- No transparency or blur: palettes are plain colors.
+- Hard-coded colors that stay fixed on purpose: status colors (red/amber/green),
+  attention pulse, glow colors, close button, error text.
+
+### 8. Small additions
 
 - `Cargo.toml`: feature `Win32_UI_Controls` (needed by the menu code).
 - `--menu-test` in `src/main.rs`: draws the power menu once and saves it to

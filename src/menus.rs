@@ -248,18 +248,18 @@ unsafe fn place(m: &mut Menu, hwnd: HWND) {
 unsafe fn draw(m: &Menu, dc: HDC, w: i32, h: i32) {
     let d = m.dpi;
     // Grund: fast schwarz, damit die abgerundeten Ecken nicht auffallen.
-    fill(dc, &RECT { left: 0, top: 0, right: w, bottom: h }, BG);
+    fill(dc, &RECT { left: 0, top: 0, right: w, bottom: h }, pal().bg);
     let (font, icon) = fonts(d);
     let last = m.levels.len().saturating_sub(1);
     for (li, level) in m.levels.iter().enumerate() {
         let panel = RECT { left: level.x, top: level.y, right: level.x + level.w, bottom: level.y + level.h };
-        round(dc, &panel, PANEL, px(d, RADIUS));
-        outline(dc, &panel, BORDER, px(d, RADIUS));
+        round(dc, &panel, pal().panel, px(d, RADIUS));
+        outline(dc, &panel, pal().border, px(d, RADIUS));
         let mut y = level.y + px(d, PAD);
         for (i, n) in level.items.iter().enumerate() {
             if n.is_sep() {
                 let yy = y + px(d, SEP_H) / 2;
-                fill(dc, &RECT { left: level.x + px(d, SIDE), top: yy, right: level.x + level.w - px(d, SIDE), bottom: yy + 1 }, BORDER);
+                fill(dc, &RECT { left: level.x + px(d, SIDE), top: yy, right: level.x + level.w - px(d, SIDE), bottom: yy + 1 }, pal().border);
                 y += px(d, SEP_H);
                 continue;
             }
@@ -272,7 +272,7 @@ unsafe fn draw(m: &Menu, dc: HDC, w: i32, h: i32) {
                 m.levels.get(li + 1).is_some_and(|next| next.from == Some(i))
             };
             if hot && n.is_pick() {
-                round(dc, &row, HOVER, px(d, 6));
+                round(dc, &row, pal().hover, px(d, 6));
             }
             let mut left = row.left + px(d, SIDE);
             if let Kind::Check(on) = n.kind {
@@ -283,13 +283,13 @@ unsafe fn draw(m: &Menu, dc: HDC, w: i32, h: i32) {
                 left += px(d, 22);
             }
             let color = match n.kind {
-                Kind::Label => DIM,
-                _ => TEXT,
+                Kind::Label => pal().dim,
+                _ => pal().text,
             };
             text(dc, &n.label, &RECT { left, right: row.right - px(d, 24), ..row }, font, color, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             if let Kind::Sub = n.kind {
                 let cr = RECT { left: row.right - px(d, 24), right: row.right - px(d, 10), ..row };
-                text(dc, "\u{E76C}", &cr, icon, DIM, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                text(dc, "\u{E76C}", &cr, icon, pal().dim, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             }
             y += px(d, ITEM_H);
         }

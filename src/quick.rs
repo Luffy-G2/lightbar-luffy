@@ -180,14 +180,14 @@ unsafe fn tile(st: &mut State, dc: HDC, fonts: (HFONT, HFONT, HFONT), x: i32, y:
     let bg = match (on, hov) {
         (true, false) => accent(),
         (true, true) => rgb(140, 200, 245),
-        (false, false) => HOVER,
-        (false, true) => ACTIVE,
+        (false, false) => pal().hover,
+        (false, true) => pal().active,
     };
     round(dc, &r, bg, px(d, 8));
-    let fg = if !enabled { DIM } else if on { rgb(0, 0, 0) } else { TEXT };
+    let fg = if !enabled { pal().dim } else if on { rgb(0, 0, 0) } else { pal().text };
     text(dc, glyph, &r, fonts.2, fg, CENTER);
     let lr = RECT { left: r.left - px(d, 4), top: r.bottom + px(d, 4), right: r.right + px(d, 4), bottom: r.bottom + px(d, 24) };
-    text(dc, label, &lr, fonts.1, if enabled { TEXT } else { DIM }, CENTER);
+    text(dc, label, &lr, fonts.1, if enabled { pal().text } else { pal().dim }, CENTER);
     if enabled {
         st.hits.push((r, act));
     }
@@ -196,7 +196,7 @@ unsafe fn tile(st: &mut State, dc: HDC, fonts: (HFONT, HFONT, HFONT), x: i32, y:
 /// Runder Knopf mit Symbol (Hover-Hintergrund), als Trefferfläche eingetragen.
 unsafe fn icon_button(st: &mut State, dc: HDC, font: HFONT, r: RECT, glyph: &str, color: COLORREF, act: Act) {
     if inside(&r, st.mouse.0, st.mouse.1) {
-        round(dc, &r, HOVER, px(st.dpi, 6));
+        round(dc, &r, pal().hover, px(st.dpi, 6));
     }
     text(dc, glyph, &r, font, color, CENTER);
     st.hits.push((r, act));
@@ -205,7 +205,7 @@ unsafe fn icon_button(st: &mut State, dc: HDC, font: HFONT, r: RECT, glyph: &str
 unsafe fn draw(st: &mut State, dc: HDC, w: i32, h: i32) {
     let Some(fonts) = st.fonts else { return };
     st.hits.clear();
-    fill(dc, &RECT { left: 0, top: 0, right: w, bottom: h }, BG);
+    fill(dc, &RECT { left: 0, top: 0, right: w, bottom: h }, pal().bg);
     match st.page {
         Some(flow) => draw_list(st, dc, fonts, w, flow),
         None => draw_main(st, dc, fonts, w),
@@ -219,16 +219,16 @@ unsafe fn draw_list(st: &mut State, dc: HDC, fonts: (HFONT, HFONT, HFONT), w: i3
     let x0 = px(d, PAD);
     let y = px(d, PAD);
     let back = RECT { left: x0 - px(d, 6), top: y, right: x0 - px(d, 6) + px(d, CHEV), bottom: y + px(d, ROW) };
-    icon_button(st, dc, fonts.2, back, "\u{E72B}", TEXT, Act::Back);
+    icon_button(st, dc, fonts.2, back, "\u{E72B}", pal().text, Act::Back);
     let title = match flow {
         Flow::Output => t!("Tonausgabe auswählen", "Select a sound output"),
         Flow::Input => t!("Toneingabe auswählen", "Select a sound input"),
     };
-    text(dc, title, &RECT { left: back.right + px(d, 8), top: y, right: w - x0, bottom: y + px(d, ROW) }, fonts.0, TEXT, LINE);
+    text(dc, title, &RECT { left: back.right + px(d, 8), top: y, right: w - x0, bottom: y + px(d, ROW) }, fonts.0, pal().text, LINE);
     let mut ry = y + px(d, ROW + ROW_GAP);
     if st.devices.is_empty() {
         let r = RECT { left: x0, top: ry, right: w - x0, bottom: ry + px(d, DEV_ROW) };
-        text(dc, t!("Keine Geräte gefunden", "No devices found"), &r, fonts.0, DIM, LINE);
+        text(dc, t!("Keine Geräte gefunden", "No devices found"), &r, fonts.0, pal().dim, LINE);
         return;
     }
     let rows: Vec<(String, &'static str, bool)> = st.devices.iter().take(MAX_DEVICES).map(|dv| (dv.name.clone(), audio::glyph(dv.kind), dv.default)).collect();
@@ -236,7 +236,7 @@ unsafe fn draw_list(st: &mut State, dc: HDC, fonts: (HFONT, HFONT, HFONT), w: i3
         let r = RECT { left: x0 - px(d, 6), top: ry, right: w - x0 + px(d, 6), bottom: ry + px(d, DEV_ROW - 4) };
         let hov = inside(&r, st.mouse.0, st.mouse.1);
         if hov || default {
-            round(dc, &r, if hov { ACTIVE } else { HOVER }, px(d, 6));
+            round(dc, &r, if hov { pal().active } else { pal().hover }, px(d, 6));
         }
         if default {
             // Akzentstrich links wie bei Windows.
@@ -244,12 +244,12 @@ unsafe fn draw_list(st: &mut State, dc: HDC, fonts: (HFONT, HFONT, HFONT), w: i3
             round(dc, &RECT { left: r.left + px(d, 2), top: m - px(d, 8), right: r.left + px(d, 5), bottom: m + px(d, 8) }, accent(), px(d, 3));
         }
         let ir = RECT { left: r.left + px(d, 8), right: r.left + px(d, 40), ..r };
-        text(dc, glyph, &ir, fonts.2, TEXT, CENTER);
+        text(dc, glyph, &ir, fonts.2, pal().text, CENTER);
         let check = RECT { left: r.right - px(d, 36), right: r.right - px(d, 4), ..r };
         if default {
-            text(dc, "\u{E73E}", &check, fonts.2, TEXT, CENTER);
+            text(dc, "\u{E73E}", &check, fonts.2, pal().text, CENTER);
         }
-        text(dc, &name, &RECT { left: ir.right + px(d, 8), right: check.left - px(d, 4), ..r }, fonts.0, TEXT, LINE);
+        text(dc, &name, &RECT { left: ir.right + px(d, 8), right: check.left - px(d, 4), ..r }, fonts.0, pal().text, LINE);
         st.hits.push((r, Act::Device(i)));
         ry += px(d, DEV_ROW);
     }
@@ -276,16 +276,16 @@ unsafe fn draw_main(st: &mut State, dc: HDC, fonts: (HFONT, HFONT, HFONT), w: i3
     // Lautstärke
     let vy = y + px(d, TILE_H + 28 + 16);
     let mute = RECT { left: x0, top: vy, right: x0 + px(d, ROW), bottom: vy + px(d, ROW) };
-    icon_button(st, dc, fonts.2, mute, status::volume_glyph(s.volume, s.muted), TEXT, Act::Mute);
+    icon_button(st, dc, fonts.2, mute, status::volume_glyph(s.volume, s.muted), pal().text, Act::Mute);
     let chev = RECT { left: w - px(d, PAD + CHEV), top: vy, right: w - px(d, PAD), bottom: vy + px(d, ROW) };
-    icon_button(st, dc, fonts.2, chev, "\u{E76C}", TEXT, Act::List(Flow::Output));
+    icon_button(st, dc, fonts.2, chev, "\u{E76C}", pal().text, Act::List(Flow::Output));
     let pct = RECT { left: chev.left - px(d, 40), top: vy, right: chev.left - px(d, 4), bottom: vy + px(d, ROW) };
-    text(dc, &format!("{}", (s.volume * 100.0).round() as i32), &pct, fonts.0, TEXT, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    text(dc, &format!("{}", (s.volume * 100.0).round() as i32), &pct, fonts.0, pal().text, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
     let track = RECT { left: mute.right + px(d, 12), top: vy, right: pct.left - px(d, 12), bottom: vy + px(d, ROW) };
     st.track = track;
     let cy = (track.top + track.bottom) / 2;
     let th = px(d, 4).max(2);
-    round(dc, &RECT { left: track.left, top: cy - th / 2, right: track.right, bottom: cy + th / 2 }, DIM, th);
+    round(dc, &RECT { left: track.left, top: cy - th / 2, right: track.right, bottom: cy + th / 2 }, pal().dim, th);
     let v = if s.muted { 0.0 } else { s.volume };
     let kx = track.left + ((track.right - track.left) as f32 * v) as i32;
     round(dc, &RECT { left: track.left, top: cy - th / 2, right: kx, bottom: cy + th / 2 }, accent(), th);
@@ -301,11 +301,11 @@ unsafe fn draw_main(st: &mut State, dc: HDC, fonts: (HFONT, HFONT, HFONT), w: i3
     match st.mic {
         Some(muted) => {
             if muted {
-                round(dc, &mic, ACTIVE, px(d, 6));
+                round(dc, &mic, pal().active, px(d, 6));
             }
-            icon_button(st, dc, fonts.2, mic, if muted { "\u{EC54}" } else { "\u{E720}" }, TEXT, Act::MicMute);
+            icon_button(st, dc, fonts.2, mic, if muted { "\u{EC54}" } else { "\u{E720}" }, pal().text, Act::MicMute);
         }
-        None => text(dc, "\u{E720}", &mic, fonts.2, DIM, CENTER),
+        None => text(dc, "\u{E720}", &mic, fonts.2, pal().dim, CENTER),
     }
     let mchev = RECT { left: w - px(d, PAD + CHEV), top: my, right: w - px(d, PAD), bottom: my + px(d, ROW) };
     let label = RECT { left: mic.right + px(d, 12), top: my, right: mchev.left - px(d, 4), bottom: my + px(d, ROW) };
@@ -315,40 +315,40 @@ unsafe fn draw_main(st: &mut State, dc: HDC, fonts: (HFONT, HFONT, HFONT), w: i3
         (Some(n), Some(false)) => n.clone(),
         (None, Some(_)) => t!("Mikrofon", "Microphone").to_string(),
     };
-    text(dc, &name, &label, fonts.1, if st.mic.is_some() { TEXT } else { DIM }, LINE);
+    text(dc, &name, &label, fonts.1, if st.mic.is_some() { pal().text } else { pal().dim }, LINE);
     // Name und „>“ öffnen beide die Liste.
     st.hits.push((label, Act::List(Flow::Input)));
-    icon_button(st, dc, fonts.2, mchev, "\u{E76C}", TEXT, Act::List(Flow::Input));
+    icon_button(st, dc, fonts.2, mchev, "\u{E76C}", pal().text, Act::List(Flow::Input));
 }
 
 unsafe fn draw_footer(st: &mut State, dc: HDC, fonts: (HFONT, HFONT, HFONT), w: i32, h: i32) {
     let d = st.dpi;
     let s = st.status.clone().unwrap_or(Status { net: Net::Offline, volume: 0.0, muted: true, battery: None });
     let foot = RECT { left: 0, top: h - px(d, FOOT), right: w, bottom: h };
-    fill(dc, &foot, PANEL);
-    fill(dc, &RECT { bottom: foot.top + 1, ..foot }, BORDER);
+    fill(dc, &foot, pal().panel);
+    fill(dc, &RECT { bottom: foot.top + 1, ..foot }, pal().border);
     if st.page.is_some() {
         let r = RECT { left: px(d, PAD - 6), top: foot.top + px(d, 8), right: w - px(d, PAD + 44), bottom: h - px(d, 8) };
         if inside(&r, st.mouse.0, st.mouse.1) {
-            round(dc, &r, HOVER, px(d, 6));
+            round(dc, &r, pal().hover, px(d, 6));
         }
-        text(dc, t!("Weitere Lautstärkeeinstellungen", "More volume settings"), &RECT { left: r.left + px(d, 8), ..r }, fonts.0, TEXT, LINE);
+        text(dc, t!("Weitere Lautstärkeeinstellungen", "More volume settings"), &RECT { left: r.left + px(d, 8), ..r }, fonts.0, pal().text, LINE);
         st.hits.push((r, Act::MoreSound));
     } else if let Some((p, charging)) = s.battery {
         let br = RECT { left: px(d, PAD - 6), top: foot.top + px(d, 8), right: px(d, PAD + 110), bottom: h - px(d, 8) };
         if inside(&br, st.mouse.0, st.mouse.1) {
-            round(dc, &br, HOVER, px(d, 6));
+            round(dc, &br, pal().hover, px(d, 6));
         }
-        text(dc, &status::battery_glyph(p, charging), &RECT { left: br.left + px(d, 8), ..br }, fonts.2, TEXT, LINE);
+        text(dc, &status::battery_glyph(p, charging), &RECT { left: br.left + px(d, 8), ..br }, fonts.2, pal().text, LINE);
         let label = if charging { tf!("{p} % · lädt", "{p}% · charging") } else { format!("{p} %") };
-        text(dc, &label, &RECT { left: br.left + px(d, 34), ..br }, fonts.0, TEXT, LINE);
+        text(dc, &label, &RECT { left: br.left + px(d, 34), ..br }, fonts.0, pal().text, LINE);
         st.hits.push((br, Act::Battery));
     }
     let gear = RECT { left: w - px(d, PAD + 36), top: foot.top + px(d, 8), right: w - px(d, PAD - 4), bottom: h - px(d, 8) };
     if inside(&gear, st.mouse.0, st.mouse.1) {
-        round(dc, &gear, HOVER, px(d, 6));
+        round(dc, &gear, pal().hover, px(d, 6));
     }
-    text(dc, "\u{E713}", &gear, fonts.2, TEXT, CENTER);
+    text(dc, "\u{E713}", &gear, fonts.2, pal().text, CENTER);
     st.hits.push((gear, Act::Settings));
 }
 
@@ -667,7 +667,7 @@ pub unsafe fn create(inst: HINSTANCE) {
     }
     crate::anim::make_opaque(hwnd);
     let round_pref: u32 = 2;
-    let border = BORDER;
+    let border = pal().border;
     DwmSetWindowAttribute(hwnd, 33, &round_pref as *const _ as _, 4);
     DwmSetWindowAttribute(hwnd, 34, &border as *const _ as _, 4);
     STATE.with(|s| {
