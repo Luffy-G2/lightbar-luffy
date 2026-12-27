@@ -1766,6 +1766,20 @@ unsafe fn set_language(l: crate::i18n::LangSetting) {
 
 /// Menü-IDs der Bildschirm-Auswahl (eine pro Bildschirm).
 const MONITOR_IDS: usize = 50;
+/// Menü-IDs der Farbsätze (Index in `Theme::ALL`) und der durchsichtigen Leiste.
+const ID_THEME: usize = 130;
+const ID_TRANSPARENT: usize = 30;
+
+fn theme_label(t: crate::theme::Theme) -> &'static str {
+    use crate::theme::Theme;
+    match t {
+        Theme::Dark => t!("Dunkel", "Dark"),
+        Theme::Oled => t!("Schwarz (OLED)", "Black (OLED)"),
+        Theme::Midnight => t!("Mitternacht", "Midnight"),
+        Theme::Nord => "Nord",
+        Theme::Light => t!("Hell", "Light"),
+    }
+}
 
 unsafe fn bar_menu(hwnd: HWND) {
     manual_edits();
@@ -1812,6 +1826,11 @@ unsafe fn bar_menu(hwnd: HWND) {
             Item::Sub(t!("Startmenü", "Start menu"), vec![Item::Check(22, t!("Profilbild anzeigen", "Show profile picture"), s.start_avatar)]),
             Item::Sub(t!("Größe", "Size"), size_items(&s)),
             Item::Sub(t!("Uhr", "Clock"), clock_items(&s)),
+            Item::Sub(
+                t!("Farbsatz", "Theme"),
+                crate::theme::Theme::ALL.iter().enumerate().map(|(n, &th)| Item::Check(ID_THEME + n, theme_label(th), s.theme == th)).collect(),
+            ),
+            Item::Check(ID_TRANSPARENT, t!("Durchsichtige Leiste", "Transparent bar"), s.transparent),
             Item::Check(23, t!("Suche anzeigen", "Show search"), s.taskbar_search && crate::display::search_mode() > 0),
             Item::Check(24, t!("Aufgabenansicht anzeigen", "Show Task view"), crate::display::task_view_button()),
             Item::Check(29, t!("Automatisch ausblenden", "Auto-hide"), autohide_on()),
@@ -1840,6 +1859,15 @@ unsafe fn bar_menu(hwnd: HWND) {
         11 => crate::glow::set_style(GlowStyle::Accent),
         12 => crate::glow::set_style(GlowStyle::Neon),
         13 => crate::glow::set_style(GlowStyle::Off),
+        ID_TRANSPARENT => {
+            crate::settings::update(|s| s.transparent = !s.transparent);
+            apply_style(false);
+        }
+        n if (ID_THEME..ID_THEME + crate::theme::Theme::ALL.len()).contains(&n) => {
+            let th = crate::theme::Theme::ALL[n - ID_THEME];
+            crate::settings::update(|s| s.theme = th);
+            apply_style(false);
+        }
         n if style_item(n) => {}
         16 => crate::settings::update(|s| s.start_logo = StartLogo::Orb),
         17 => crate::settings::update(|s| s.start_logo = StartLogo::Windows),
@@ -2494,6 +2522,7 @@ unsafe fn manual_edits() {
 /// Arbeitsbereich, maximierte Fenster) und App-Symbole in der neuen Größe holen.
 unsafe fn apply_style(resized: bool) {
     reset_fonts();
+    sync_transparency();
     crate::tooltip::hide();
     if resized {
         crate::preview::hide();
@@ -4095,6 +4124,7 @@ unsafe fn relocate() {
 unsafe fn apply_taskbar_settings() {
     let moved = crate::display::reload();
     sync_autohide();
+    sync_transparency();
     if moved {
         relocate();
     }
@@ -4155,6 +4185,7 @@ pub unsafe fn sync_monitors() {
     if let Ok(mut v) = SECONDARY.lock() {
         *v = keep;
     }
+    sync_transparency();
     crate::glow::sync();
 }
 
@@ -4577,10 +4608,46 @@ struct PaintGroup {
     ind: f32,
 }
 
+/// Deckkraft der Grundfläche der durchsichtigen Leiste (0–255).
+const TRANSPARENT_ALPHA: u8 = 200;
+
+/// Ist diese Leiste geschichtet (durchsichtig)? Dann zeichnet `paint_layered`.
+unsafe fn layered_bar(hwnd: HWND) -> bool {
+    GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED as isize != 0
+}
+
+/// Durchsichtige Leiste an/aus: `WS_EX_LAYERED` auf allen Leisten setzen oder
+/// entfernen. Nur die Grundfläche (`pal().bg`) ist dann teils durchsichtig;
+/// Symbole, Text und Hover-Flächen bleiben deckend.
+unsafe fn sync_transparency() {
+    let want = crate::settings::get().transparent;
+    static LAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+    if LAST.swap(want as u8, Ordering::Relaxed) != want as u8 {
+        crate::util::log(&format!("Durchsichtige Leiste: {}", if want { "an" } else { "aus" }));
+    }
+    for b in all_bars() {
+        if b.is_null() || IsWindow(b) == 0 {
+            continue;
+        }
+        let ex = GetWindowLongPtrW(b, GWL_EXSTYLE);
+        let has = ex & WS_EX_LAYERED as isize != 0;
+        if want != has {
+            let new = if want { ex | WS_EX_LAYERED as isize } else { ex & !(WS_EX_LAYERED as isize) };
+            SetWindowLongPtrW(b, GWL_EXSTYLE, new);
+            // Stiländerung anwenden (sonst wirkt WS_EX_LAYERED erst nach dem nächsten Anlegen).
+            SetWindowPos(b, null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            InvalidateRect(b, null(), 0);
+        }
+    }
+}
+
 unsafe fn paint(hwnd: HWND) {
-    if let Some(c) = clock_only_update(hwnd) {
-        paint_clock_only(hwnd, c);
-        return;
+    let layered = layered_bar(hwnd);
+    if !layered {
+        if let Some(c) = clock_only_update(hwnd) {
+            paint_clock_only(hwnd, c);
+            return;
+        }
     }
     // Nur die Werte, die dieses Bild braucht – nicht den ganzen Animationszustand.
     let snapshot = with(|s| {
@@ -4626,7 +4693,7 @@ unsafe fn paint(hwnd: HWND) {
     let kbd = with(|s| s.kbd.clone()).flatten();
     let settings = crate::settings::get();
     let mono_on = settings.mono_tray;
-    paint_buffered(hwnd, |dc, w, h| {
+    let body = |dc: HDC, w: i32, h: i32| {
         let rc = RECT { left: 0, top: 0, right: w, bottom: h };
         fill(dc, &rc, pal().bg);
         // Trennlinie an der Kante zum Bildschirm (unten: oben, seitlich: innen).
@@ -4834,7 +4901,13 @@ unsafe fn paint(hwnd: HWND) {
             let line = RECT { left: l.desktop.left + px(dpi, 3), top: l.desktop.top + px(dpi, 12), right: l.desktop.left + px(dpi, 4), bottom: l.desktop.bottom - px(dpi, 12) };
             fill(dc, &line, mix(pal().bg, pal().dim, k));
         }
-    });
+    };
+    if layered {
+        // Durchsichtige Leiste: Grundfläche 78 % deckend, Symbole und Text deckend.
+        paint_layered(hwnd, pal().bg, TRANSPARENT_ALPHA, body);
+    } else {
+        paint_buffered(hwnd, body);
+    }
 }
 
 // --------------------------------------------------------------- WndProc

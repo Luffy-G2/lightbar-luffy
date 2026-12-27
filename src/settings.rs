@@ -200,11 +200,13 @@ pub struct Settings {
     pub clock_bold: bool,
     /// Farbsatz für Leiste, Startseite und Menüs (siehe `theme.rs`).
     pub theme: crate::theme::Theme,
+    /// Leiste halb durchsichtig (Grundfläche 78 % deckend, Symbole deckend).
+    pub transparent: bool,
 }
 
 // Usage-Anzeige standardmäßig aus: Sie liest lokale Logins und nutzt nicht
 // offiziell dokumentierte Schnittstellen – das soll man bewusst einschalten.
-const DEFAULTS: Settings = Settings { glow: GlowStyle::Aurora, mono_tray: false, clock_seconds: false, show_usage: false, usage_claude: true, usage_codex: true, start_logo: StartLogo::Orb, presentation: false, start_avatar: true, language: crate::i18n::LangSetting::Auto, input_lang: true, taskbar_search: false, week_numbers: false, bar_size: BarSize::Auto, clock_display: ClockDisplay::DateTime, clock_format: String::new(), bar_font: BarFont::SegoeVariable, clock_bold: false, theme: crate::theme::Theme::Dark };
+const DEFAULTS: Settings = Settings { glow: GlowStyle::Aurora, mono_tray: false, clock_seconds: false, show_usage: false, usage_claude: true, usage_codex: true, start_logo: StartLogo::Orb, presentation: false, start_avatar: true, language: crate::i18n::LangSetting::Auto, input_lang: true, taskbar_search: false, week_numbers: false, bar_size: BarSize::Auto, clock_display: ClockDisplay::DateTime, clock_format: String::new(), bar_font: BarFont::SegoeVariable, clock_bold: false, theme: crate::theme::Theme::Dark, transparent: false };
 
 static CURRENT: Mutex<Option<Settings>> = Mutex::new(None);
 /// Zeilen aus settings.txt, die diese Version nicht kennt. Beim Speichern
@@ -236,6 +238,7 @@ const KNOWN: &[&str] = &[
     "bar_font",
     "clock_bold",
     "theme",
+    "transparent",
 ];
 
 fn dir() -> Option<PathBuf> {
@@ -273,6 +276,7 @@ fn parse(text: &str) -> (Settings, Vec<String>) {
             "bar_font" => s.bar_font = BarFont::parse(v).unwrap_or(s.bar_font),
             "clock_bold" => s.clock_bold = on,
             "theme" => s.theme = crate::theme::Theme::parse(v).unwrap_or(s.theme),
+            "transparent" => s.transparent = on,
             _ => {
                 let seen = extra.iter().any(|l| l.split_once('=').is_some_and(|(e, _)| e.trim() == k));
                 if !k.is_empty() && !KNOWN.contains(&k) && !seen {
@@ -288,7 +292,7 @@ fn parse(text: &str) -> (Settings, Vec<String>) {
 fn serialize(s: &Settings, extra: &[String]) -> String {
     let b = |v: bool| if v { "1" } else { "0" };
     let mut text = format!(
-        "glow={}\nmono_tray={}\nclock_seconds={}\nshow_usage={}\nusage_claude={}\nusage_codex={}\nstart_logo={}\npresentation={}\nstart_avatar={}\nlanguage={}\ninput_lang={}\ntaskbar_search={}\nweek_numbers={}\nbar_size={}\nclock_display={}\nclock_format={}\nbar_font={}\nclock_bold={}\ntheme={}\n",
+        "glow={}\nmono_tray={}\nclock_seconds={}\nshow_usage={}\nusage_claude={}\nusage_codex={}\nstart_logo={}\npresentation={}\nstart_avatar={}\nlanguage={}\ninput_lang={}\ntaskbar_search={}\nweek_numbers={}\nbar_size={}\nclock_display={}\nclock_format={}\nbar_font={}\nclock_bold={}\ntheme={}\ntransparent={}\n",
         s.glow.key(),
         b(s.mono_tray),
         b(s.clock_seconds),
@@ -308,7 +312,8 @@ fn serialize(s: &Settings, extra: &[String]) -> String {
         s.clock_format.replace(['\r', '\n'], ""),
         s.bar_font.key(),
         b(s.clock_bold),
-        s.theme.key()
+        s.theme.key(),
+        b(s.transparent)
     );
     for line in extra {
         text.push_str(line);
@@ -504,6 +509,14 @@ mod tests {
         let (d, extra) = parse("theme=neon\n");
         assert_eq!(d.theme, crate::theme::Theme::Dark);
         assert!(extra.is_empty());
+    }
+
+    #[test]
+    fn transparent_round_trip() {
+        let (s, extra) = parse("transparent=1\n");
+        assert!(s.transparent && extra.is_empty());
+        assert!(serialize(&s, &extra).contains("transparent=1\n"));
+        assert!(!parse("").0.transparent);
     }
 
     #[test]
