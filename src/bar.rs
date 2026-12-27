@@ -3898,6 +3898,7 @@ unsafe fn refit_maximized(bar: HWND) {
 
 /// Zweitleiste an die eingestellte Kante ihres Monitors legen.
 unsafe fn set_pos_secondary(hwnd: HWND) {
+    crate::util::log("Zweitleiste neu angedockt");
     dock(hwnd, bar_dpi(hwnd));
 }
 
@@ -4116,7 +4117,13 @@ pub unsafe fn sync_monitors() {
         };
         if let Some(i) = monitors.iter().position(|(m, _)| *m == mon) {
             monitors.remove(i);
-            set_pos_secondary(h);
+            // Nur neu andocken, wenn die Leiste wirklich falsch liegt. Jedes
+            // Neu-Andocken (ABM_QUERYPOS/SETPOS) kann Explorer auf einen leicht
+            // verschobenen Platz setzen – und `sync_monitors` läuft bei vielen
+            // Einstellungs-Meldungen, nicht nur bei Bildschirm-Änderungen.
+            if !docked_correctly(h) {
+                set_pos_secondary(h);
+            }
             keep.push(h as isize);
         } else {
             DestroyWindow(h);
