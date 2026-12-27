@@ -3472,19 +3472,31 @@ unsafe fn dock(hwnd: HWND, dpi: u32) {
         KillTimer(hwnd, TIMER_AUTOHIDE);
         SetWindowRgn(hwnd, null_mut(), 1);
     }
+    let want = edge_rect(m, edge, t);
+    let secondary = hwnd != self::hwnd();
     let mut abd = appbar_data(hwnd);
-    abd.rc = edge_rect(m, edge, t);
-    // Explorer schiebt uns ggf. vor andere AppBars an dieser Kante; danach
-    // wieder auf unsere Dicke bringen.
-    SHAppBarMessage(ABM_QUERYPOS, &mut abd);
-    match edge {
-        Edge::Bottom => abd.rc.top = abd.rc.bottom - t,
-        Edge::Top => abd.rc.bottom = abd.rc.top + t,
-        Edge::Left => abd.rc.right = abd.rc.left + t,
-        Edge::Right => abd.rc.left = abd.rc.right - t,
+    abd.rc = want;
+    if !secondary {
+        // Explorer schiebt uns ggf. vor andere AppBars an dieser Kante; danach
+        // wieder auf unsere Dicke bringen.
+        SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+        match edge {
+            Edge::Bottom => abd.rc.top = abd.rc.bottom - t,
+            Edge::Top => abd.rc.bottom = abd.rc.top + t,
+            Edge::Left => abd.rc.right = abd.rc.left + t,
+            Edge::Right => abd.rc.left = abd.rc.right - t,
+        }
     }
     SHAppBarMessage(ABM_SETPOS, &mut abd);
-    let r = abd.rc;
+    // Auf weiteren Bildschirmen hält Explorer seine eigene versteckte Leiste
+    // gern weiter für Platz (48 px am unteren Rand). Dann schiebt er unsere
+    // Leiste über diese Reserve – sie schwebt 48 px über der Kante und springt,
+    // sobald Explorer seine Leiste anders stellt. Deshalb bleibt die
+    // Zweitleiste immer an der Kante; den Arbeitsbereich sichern wir selbst.
+    let r = if secondary { want } else { abd.rc };
+    if !secondary && !same_rect(&r, &want) {
+        crate::util::log(&format!("Andocken: gewünscht {},{}–{},{} bekommen {},{}–{},{}", want.left, want.top, want.right, want.bottom, r.left, r.top, r.right, r.bottom));
+    }
     MoveWindow(hwnd, r.left, r.top, r.right - r.left, r.bottom - r.top, 1);
     ensure_work_area(hwnd);
 }
