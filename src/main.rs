@@ -30,6 +30,7 @@ mod shell;
 mod start;
 mod taskband;
 mod status;
+mod theme;
 mod tooltip;
 mod tray;
 mod uia;
@@ -118,6 +119,8 @@ fn main() {
         // Diagnose: das Energie-Menü zeichnen und als Bild ablegen
         // (%APPDATA%\Lightbar\menu-test.bmp), ohne Fenster.
         if std::env::args().nth(1).as_deref() == Some("--menu-test") {
+            // Einstellungen laden, damit das Bild den gewählten Farbsatz zeigt.
+            settings::get();
             if let Some(p) = menus::save_picture() {
                 util::log(&format!("Menü-Prüfbild: {}", p.display()));
             }

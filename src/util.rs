@@ -13,12 +13,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 pub const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     r as u32 | (g as u32) << 8 | (b as u32) << 16
 }
-pub const BG: COLORREF = rgb(32, 32, 32);
-pub const PANEL: COLORREF = rgb(36, 36, 36);
-pub const FIELD: COLORREF = rgb(28, 28, 28);
-pub const BORDER: COLORREF = rgb(50, 50, 50);
-pub const HOVER: COLORREF = rgb(48, 48, 48);
-pub const ACTIVE: COLORREF = rgb(56, 56, 56);
+// Die Farben kommen aus dem gewählten Farbsatz (siehe `theme.rs`):
+// `pal().bg`, `pal().text`, … statt fester Konstanten.
+pub use crate::theme::pal;
 const FALLBACK_ACCENT: COLORREF = rgb(118, 185, 237);
 static ACCENT_CACHE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
 
@@ -55,9 +52,6 @@ unsafe fn read_accent() -> Option<COLORREF> {
     );
     (ok == 0 && size >= 8).then(|| rgb(buf[4], buf[5], buf[6]))
 }
-pub const DIM: COLORREF = rgb(140, 140, 140);
-pub const TEXT: COLORREF = rgb(255, 255, 255);
-pub const SUBTEXT: COLORREF = rgb(190, 190, 190);
 
 /// Lineare Mischung zweier Farben (t = 0 → a, t = 1 → b).
 pub fn mix(a: COLORREF, b: COLORREF, t: f32) -> COLORREF {

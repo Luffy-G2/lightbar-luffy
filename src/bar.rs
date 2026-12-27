@@ -2508,6 +2508,11 @@ unsafe fn apply_style(resized: bool) {
     for b in all_bars() {
         InvalidateRect(b, null(), 0);
     }
+    // Farbsatz geändert? Die offene Startseite neu zeichnen.
+    let s = crate::start::hwnd();
+    if !s.is_null() && IsWindowVisible(s) != 0 {
+        InvalidateRect(s, null(), 0);
+    }
 }
 
 unsafe fn clock_menu(hwnd: HWND) {
@@ -3211,7 +3216,7 @@ unsafe fn measure_load() {
 /// Task-Manager-Knopf: echtes Icon, darunter ein Mini-Balken mit der CPU-Last.
 unsafe fn draw_taskmgr(dc: HDC, r: &RECT, dpi: u32, hover: f32, icon: HICON, cpu: f32) {
     if hover > 0.01 {
-        round(dc, r, mix(BG, HOVER, hover), px(dpi, 6));
+        round(dc, r, mix(pal().bg, pal().hover, hover), px(dpi, 6));
     }
     let is = px(dpi, 20);
     let cx = (r.left + r.right) / 2;
@@ -3220,7 +3225,7 @@ unsafe fn draw_taskmgr(dc: HDC, r: &RECT, dpi: u32, hover: f32, icon: HICON, cpu
         DrawIconEx(dc, cx - is / 2, iy, icon, is, is, 0, null_mut(), DI_NORMAL);
     }
     let track = RECT { left: cx - px(dpi, 10), top: r.bottom - px(dpi, 8), right: cx + px(dpi, 10), bottom: r.bottom - px(dpi, 5) };
-    round(dc, &track, rgb(64, 64, 64), px(dpi, 3));
+    round(dc, &track, mix(pal().bg, pal().text, 0.14), px(dpi, 3));
     let w = ((track.right - track.left) as f32 * cpu / 100.0).round() as i32;
     if w > 0 {
         round(dc, &RECT { right: track.left + w.max(px(dpi, 3)), ..track }, level_color(cpu), px(dpi, 3));
@@ -3231,7 +3236,7 @@ unsafe fn draw_taskmgr(dc: HDC, r: &RECT, dpi: u32, hover: f32, icon: HICON, cpu
 /// daneben 5h- und Wochen-Prozent.
 unsafe fn draw_usage(dc: HDC, r: &RECT, dpi: u32, font: HFONT, hover: f32) {
     if hover > 0.01 {
-        round(dc, r, mix(BG, HOVER, hover), px(dpi, 6));
+        round(dc, r, mix(pal().bg, pal().hover, hover), px(dpi, 6));
     }
     let u = crate::usage::current().unwrap_or_default();
     let line = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
@@ -3253,14 +3258,14 @@ unsafe fn draw_usage(dc: HDC, r: &RECT, dpi: u32, font: HFONT, hover: f32) {
         let i = i as i32;
         let h = inner.bottom - inner.top;
         let row = RECT { left: r.left + px(dpi, 8), right: r.right - px(dpi, 8), top: inner.top + h * i / n, bottom: inner.top + h * (i + 1) / n };
-        text(dc, name, &RECT { right: row.left + col(46), ..row }, font, SUBTEXT, line);
+        text(dc, name, &RECT { right: row.left + col(46), ..row }, font, pal().sub, line);
         let rest = RECT { left: row.left + col(48), ..row };
         match res {
             Some(Ok(l)) => {
                 let cy = (row.top + row.bottom) / 2;
                 let five = l.five_hour.map(|w| w.used);
                 let track = RECT { left: rest.left, top: cy - px(dpi, 2), right: rest.left + col(56), bottom: cy + px(dpi, 2) };
-                round(dc, &track, rgb(64, 64, 64), px(dpi, 4));
+                round(dc, &track, mix(pal().bg, pal().text, 0.14), px(dpi, 4));
                 if let Some(p) = five {
                     let w = ((track.right - track.left) as f32 * (p / 100.0).clamp(0.0, 1.0)) as i32;
                     if w > 0 {
@@ -3272,15 +3277,15 @@ unsafe fn draw_usage(dc: HDC, r: &RECT, dpi: u32, font: HFONT, hover: f32) {
                     Some(w) => tf!("{} · Wo. {:.0} %", "{} · Wk. {:.0}%", pct(five), w.used),
                     None => pct(five),
                 };
-                text(dc, &label, &RECT { left: track.right + px(dpi, 8), ..rest }, font, TEXT, line);
+                text(dc, &label, &RECT { left: track.right + px(dpi, 8), ..rest }, font, pal().text, line);
             }
             // Ohne Wert, aber vom Server gedrosselt (429): sagen, bis wann – damit es
             // nicht wie ein Fehler von Lightbar aussieht. Details im Tooltip.
-            _ if paused > 0 => text(dc, &tf!("gedrosselt bis {}", "throttled until {}", clock_of(paused)), &rest, font, DIM, line),
+            _ if paused > 0 => text(dc, &tf!("gedrosselt bis {}", "throttled until {}", clock_of(paused)), &rest, font, pal().dim, line),
             // Abgelaufener Login: kein Fehler, das CLI erneuert ihn beim nächsten Start.
-            Some(Err(_)) if label.is_some() => text(dc, label.unwrap_or_default(), &rest, font, DIM, line),
-            Some(Err(_)) => text(dc, t!("nicht verfügbar", "unavailable"), &rest, font, DIM, line),
-            None => text(dc, t!("wird abgefragt …", "loading …"), &rest, font, DIM, line),
+            Some(Err(_)) if label.is_some() => text(dc, label.unwrap_or_default(), &rest, font, pal().dim, line),
+            Some(Err(_)) => text(dc, t!("nicht verfügbar", "unavailable"), &rest, font, pal().dim, line),
+            None => text(dc, t!("wird abgefragt …", "loading …"), &rest, font, pal().dim, line),
         }
     }
 }
@@ -4242,7 +4247,7 @@ unsafe fn draw_logo(dc: HDC, r: &RECT, dpi: u32) {
     round(dc, &orb, accent(), size);
     let core = px(dpi, 9);
     let (cx, cy) = (x + size / 2 + px(dpi, 2), y + size / 2 + px(dpi, 2));
-    round(dc, &RECT { left: cx - core / 2, top: cy - core / 2, right: cx + core / 2, bottom: cy + core / 2 }, BG, core);
+    round(dc, &RECT { left: cx - core / 2, top: cy - core / 2, right: cx + core / 2, bottom: cy + core / 2 }, pal().bg, core);
     let shine = px(dpi, 4).max(2);
     let (sx, sy) = (x + px(dpi, 5), y + px(dpi, 5));
     round(dc, &RECT { left: sx, top: sy, right: sx + shine, bottom: sy + shine }, mix(accent(), rgb(255, 255, 255), 0.6), shine);
@@ -4417,7 +4422,7 @@ unsafe fn draw_clock(dc: HDC, r: &RECT, dpi: u32, fonts: &BarFonts, hover: f32) 
 #[allow(clippy::too_many_arguments)]
 unsafe fn draw_clock_at(dc: HDC, r: &RECT, dpi: u32, fonts: &BarFonts, hover: f32, spec: &crate::clockfmt::Spec, vertical: bool, st: &SYSTEMTIME) {
     if hover > 0.01 {
-        round(dc, r, mix(BG, HOVER, hover), px(dpi, 6));
+        round(dc, r, mix(pal().bg, pal().hover, hover), px(dpi, 6));
     }
     let mid = (r.top + r.bottom) / 2;
     let flags = if vertical { DT_CENTER } else { DT_RIGHT } | DT_SINGLELINE;
@@ -4426,11 +4431,11 @@ unsafe fn draw_clock_at(dc: HDC, r: &RECT, dpi: u32, fonts: &BarFonts, hover: f3
     // Regionalformat von Windows (12/24 h, Datumsreihenfolge), nicht die UI-Sprache.
     let time = crate::clockfmt::line(st, &spec.time, spec.seconds);
     match &spec.date {
-        None => text(dc, &time, &cr, fonts.time, TEXT, flags | DT_VCENTER),
+        None => text(dc, &time, &cr, fonts.time, pal().text, flags | DT_VCENTER),
         Some(d) => {
-            text(dc, &time, &RECT { bottom: mid, ..cr }, fonts.time, TEXT, flags | DT_BOTTOM);
+            text(dc, &time, &RECT { bottom: mid, ..cr }, fonts.time, pal().text, flags | DT_BOTTOM);
             let date = crate::clockfmt::line(st, d, spec.seconds);
-            text(dc, &date, &RECT { top: mid, ..cr }, fonts.text, TEXT, flags | DT_TOP);
+            text(dc, &date, &RECT { top: mid, ..cr }, fonts.text, pal().text, flags | DT_TOP);
         }
     }
 }
@@ -4554,7 +4559,7 @@ unsafe fn paint_clock_only(hwnd: HWND, c: RECT) {
     let (dpi, fonts) = bar_fonts(hwnd);
     // Der Puffer ist nur so groß wie der ungültige Bereich (die Uhr).
     paint_buffered(hwnd, |dc, _, _| {
-        fill(dc, &c, BG);
+        fill(dc, &c, pal().bg);
         draw_clock(dc, &c, dpi, &fonts, k);
     });
 }
@@ -4623,15 +4628,15 @@ unsafe fn paint(hwnd: HWND) {
     let mono_on = settings.mono_tray;
     paint_buffered(hwnd, |dc, w, h| {
         let rc = RECT { left: 0, top: 0, right: w, bottom: h };
-        fill(dc, &rc, BG);
+        fill(dc, &rc, pal().bg);
         // Trennlinie an der Kante zum Bildschirm (unten: oben, seitlich: innen).
-        fill(dc, &inner_edge(edge, w, h, px(dpi, 1).max(1)), BORDER);
+        fill(dc, &inner_edge(edge, w, h, px(dpi, 1).max(1)), pal().border);
 
         let battery = status.as_ref().and_then(|s| s.battery);
         let radius = px(dpi, 6);
         let hover_bg = |dc: HDC, r: &RECT, k: f32| {
             if k > 0.01 {
-                round(dc, r, mix(BG, HOVER, k), radius);
+                round(dc, r, mix(pal().bg, pal().hover, k), radius);
             }
         };
         hover_bg(dc, &l.start, hv("start"));
@@ -4643,22 +4648,22 @@ unsafe fn paint(hwnd: HWND) {
             let line = DT_VCENTER | DT_SINGLELINE;
             if l.search_mode == 2 {
                 let field = RECT { top: r.top + px(dpi, 4), bottom: r.bottom - px(dpi, 4), ..r };
-                round(dc, &field, mix(rgb(45, 45, 45), HOVER, hv("search")), (field.bottom - field.top) / 2);
-                text(dc, "\u{E721}", &RECT { left: field.left + px(dpi, 12), right: field.left + px(dpi, 32), ..field }, icons, DIM, DT_CENTER | line);
-                text(dc, t!("Suchen", "Search"), &RECT { left: field.left + px(dpi, 38), ..field }, font, DIM, DT_LEFT | line | DT_END_ELLIPSIS);
+                round(dc, &field, mix(pal().field, pal().hover, hv("search")), (field.bottom - field.top) / 2);
+                text(dc, "\u{E721}", &RECT { left: field.left + px(dpi, 12), right: field.left + px(dpi, 32), ..field }, icons, pal().dim, DT_CENTER | line);
+                text(dc, t!("Suchen", "Search"), &RECT { left: field.left + px(dpi, 38), ..field }, font, pal().dim, DT_LEFT | line | DT_END_ELLIPSIS);
             } else {
                 hover_bg(dc, &r, hv("search"));
                 if l.search_mode == 3 {
-                    text(dc, "\u{E721}", &RECT { left: r.left + px(dpi, 8), right: r.left + px(dpi, 30), ..r }, icons, TEXT, DT_CENTER | line);
-                    text(dc, t!("Suchen", "Search"), &RECT { left: r.left + px(dpi, 34), ..r }, font, TEXT, DT_LEFT | line | DT_END_ELLIPSIS);
+                    text(dc, "\u{E721}", &RECT { left: r.left + px(dpi, 8), right: r.left + px(dpi, 30), ..r }, icons, pal().text, DT_CENTER | line);
+                    text(dc, t!("Suchen", "Search"), &RECT { left: r.left + px(dpi, 34), ..r }, font, pal().text, DT_LEFT | line | DT_END_ELLIPSIS);
                 } else {
-                    text(dc, "\u{E721}", &r, icons, TEXT, DT_CENTER | line);
+                    text(dc, "\u{E721}", &r, icons, pal().text, DT_CENTER | line);
                 }
             }
         }
         if l.taskview.right > l.taskview.left {
             hover_bg(dc, &l.taskview, hv("taskview"));
-            text(dc, "\u{E7C4}", &l.taskview, icons, TEXT, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            text(dc, "\u{E7C4}", &l.taskview, icons, pal().text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
 
         let fg = GetForegroundWindow();
@@ -4673,13 +4678,13 @@ unsafe fn paint(hwnd: HWND) {
             let is_dragged = dragged.as_ref().is_some_and(|(did, _)| did == id);
             if let Some((_, pos)) = dragged.as_ref().filter(|_| is_dragged) {
                 r = shifted(vertical, base, pos - mid(vertical, base));
-                round(dc, &r, mix(ACTIVE, rgb(72, 72, 72), 0.6), radius);
+                round(dc, &r, mix(pal().active, pal().text, 0.15), radius);
             }
             let active = windows.iter().any(|w| *w == fg);
             if let Some(pulse) = *attention {
                 round(dc, &r, mix(rgb(92, 58, 18), rgb(160, 96, 20), pulse), radius);
             } else if active {
-                round(dc, &r, mix(ACTIVE, rgb(66, 66, 66), hv(id)), radius);
+                round(dc, &r, mix(pal().active, pal().text, 0.10), radius);
             } else {
                 hover_bg(dc, &r, hv(id));
             }
@@ -4711,7 +4716,7 @@ unsafe fn paint(hwnd: HWND) {
                     let track = RECT { left: r.left + px(dpi, 8), top: r.bottom - px(dpi, 8), right: r.right - px(dpi, 8), bottom: r.bottom - px(dpi, 5) };
                     let tw = track.right - track.left;
                     let h = track.bottom - track.top;
-                    round(dc, &track, rgb(70, 70, 70), h);
+                    round(dc, &track, mix(pal().bg, pal().text, 0.16), h);
                     let color = if p.state & TBPF_ERROR != 0 {
                         rgb(232, 17, 35)
                     } else if p.state & TBPF_PAUSED != 0 {
@@ -4743,10 +4748,10 @@ unsafe fn paint(hwnd: HWND) {
                     let gap = px(dpi, 3).max(2);
                     let left = RECT { left: cx - seg - gap / 2, right: cx - gap / 2, ..ind };
                     let right = RECT { left: cx + gap - gap / 2, right: cx + gap - gap / 2 + seg, ..ind };
-                    round(dc, &left, DIM, ih);
-                    round(dc, &right, DIM, ih);
+                    round(dc, &left, pal().dim, ih);
+                    round(dc, &right, pal().dim, ih);
                 } else {
-                    round(dc, &ind, if active { accent() } else { DIM }, ih);
+                    round(dc, &ind, if active { accent() } else { pal().dim }, ih);
                 }
             }
         }
@@ -4754,7 +4759,7 @@ unsafe fn paint(hwnd: HWND) {
         // "…": Apps ohne Platz in der Leiste.
         if let Some(r) = l.more {
             hover_bg(dc, &r, hv("more"));
-            text(dc, "\u{E712}", &r, icons, TEXT, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            text(dc, "\u{E712}", &r, icons, pal().text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
 
         // Infobereich
@@ -4768,7 +4773,7 @@ unsafe fn paint(hwnd: HWND) {
         if let Some(r) = l.chevron {
             let k = if tray::overflow_visible() { 1.0 } else { hv("chevron") };
             hover_bg(dc, &r, k);
-            text(dc, "\u{E70E}", &r, icons, TEXT, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            text(dc, "\u{E70E}", &r, icons, pal().text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
 
         // Eingabesprache: "DEU", bei gleicher Sprache mehrfach mit zweiter Zeile ("CH").
@@ -4777,11 +4782,11 @@ unsafe fn paint(hwnd: HWND) {
                 hover_bg(dc, &l.kbd, hv("kbd"));
                 let flags = DT_CENTER | DT_SINGLELINE;
                 match &e.sub {
-                    None => text(dc, &e.abbr, &l.kbd, font, TEXT, flags | DT_VCENTER),
+                    None => text(dc, &e.abbr, &l.kbd, font, pal().text, flags | DT_VCENTER),
                     Some(sub) => {
                         let mid = (l.kbd.top + l.kbd.bottom) / 2;
-                        text(dc, &e.abbr, &RECT { bottom: mid, ..l.kbd }, font, TEXT, flags | DT_BOTTOM);
-                        text(dc, sub, &RECT { top: mid, ..l.kbd }, fonts.small, TEXT, flags | DT_TOP);
+                        text(dc, &e.abbr, &RECT { bottom: mid, ..l.kbd }, font, pal().text, flags | DT_BOTTOM);
+                        text(dc, sub, &RECT { top: mid, ..l.kbd }, fonts.small, pal().text, flags | DT_TOP);
                     }
                 }
             }
@@ -4796,7 +4801,7 @@ unsafe fn paint(hwnd: HWND) {
             let gw = px(dpi, m.glyph_w).min(avail / n);
             let mut gx = l.status.left + (avail - n * gw) / 2;
             let mut glyph = |g: &str| {
-                text(dc, g, &RECT { left: gx, right: gx + gw, ..l.status }, icons, TEXT, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                text(dc, g, &RECT { left: gx, right: gx + gw, ..l.status }, icons, pal().text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 gx += gw;
             };
             glyph(status::net_glyph(&s.net));
@@ -4819,15 +4824,15 @@ unsafe fn paint(hwnd: HWND) {
 
         // Tastaturfokus (Win+T): deutlich sichtbarer Rahmen.
         if let Some(r) = focus {
-            outline(dc, &r, TEXT, radius);
-            outline(dc, &RECT { left: r.left + 1, top: r.top + 1, right: r.right - 1, bottom: r.bottom - 1 }, TEXT, radius);
+            outline(dc, &r, pal().text, radius);
+            outline(dc, &RECT { left: r.left + 1, top: r.top + 1, right: r.right - 1, bottom: r.bottom - 1 }, pal().text, radius);
         }
 
         // "Desktop anzeigen": dünne Kante ganz rechts, blendet ein.
         let k = if crate::display::desktop_corner() { hv("desktop") } else { 0.0 };
         if k > 0.01 {
             let line = RECT { left: l.desktop.left + px(dpi, 3), top: l.desktop.top + px(dpi, 12), right: l.desktop.left + px(dpi, 4), bottom: l.desktop.bottom - px(dpi, 12) };
-            fill(dc, &line, mix(BG, DIM, k));
+            fill(dc, &line, mix(pal().bg, pal().dim, k));
         }
     });
 }
@@ -6477,11 +6482,11 @@ mod render {
                 let bar = CreateCompatibleBitmap(screen, w, bh);
                 let bdc = CreateCompatibleDC(screen);
                 let prev = SelectObject(bdc, bar);
-                fill(bdc, &RECT { left: 0, top: 0, right: w, bottom: bh }, BG);
-                fill(bdc, &RECT { left: 0, top: 0, right: w, bottom: px(dpi, 1).max(1) }, BORDER);
+                fill(bdc, &RECT { left: 0, top: 0, right: w, bottom: bh }, pal().bg);
+                fill(bdc, &RECT { left: 0, top: 0, right: w, bottom: px(dpi, 1).max(1) }, pal().border);
                 let radius = px(dpi, 6);
                 for r in [l.start].iter().chain(l.tasks.iter()) {
-                    round(bdc, r, ACTIVE, radius);
+                    round(bdc, r, pal().active, radius);
                 }
                 let ts = px(dpi, m.tray_icon);
                 for r in &l.tray {
@@ -6489,21 +6494,21 @@ mod render {
                     round(bdc, &RECT { left: cx - ts / 2, top: cy - ts / 2, right: cx + ts / 2, bottom: cy + ts / 2 }, rgb(120, 160, 220), px(dpi, 3));
                 }
                 if let Some(r) = l.chevron {
-                    text(bdc, "\u{E70E}", &r, fonts.icons, TEXT, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    text(bdc, "\u{E70E}", &r, fonts.icons, pal().text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 }
-                text(bdc, "DEU", &l.kbd, fonts.text, TEXT, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                text(bdc, "DEU", &l.kbd, fonts.text, pal().text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 let n = 3;
                 let avail = l.status.right - l.status.left;
                 let gw = px(dpi, m.glyph_w).min(avail / n);
                 let mut gx = l.status.left + (avail - n * gw) / 2;
                 for g in ["\u{E701}", "\u{E767}", "\u{E83F}"] {
-                    text(bdc, g, &RECT { left: gx, right: gx + gw, ..l.status }, fonts.icons, TEXT, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    text(bdc, g, &RECT { left: gx, right: gx + gw, ..l.status }, fonts.icons, pal().text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                     gx += gw;
                 }
                 draw_clock_at(bdc, &l.clock, dpi, &fonts, 1.0, &spec, false, &st);
                 if corner {
                     let line = RECT { left: l.desktop.left + px(dpi, 3), top: l.desktop.top + px(dpi, 12), right: l.desktop.left + px(dpi, 4), bottom: l.desktop.bottom - px(dpi, 12) };
-                    fill(bdc, &line, DIM);
+                    fill(bdc, &line, pal().dim);
                 }
                 BitBlt(dc, 0, y, w, bh, bdc, 0, 0, SRCCOPY);
                 SelectObject(bdc, prev);
