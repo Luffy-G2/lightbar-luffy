@@ -90,10 +90,14 @@ Behavior that is easy to break, and the reason for each rule:
 `HKLM\SYSTEM\CurrentControlSet\Control\Power\HibernateEnabled` is on. It calls
 `SetSuspendState(1, 0, 0)` and falls back to `shutdown /h`.
 
-### 6. Taskbar icons stay on their monitor (`src/bar.rs`)
+### 6. Taskbar stability on other monitors (`src/bar.rs`)
 
-`kick()` clears the shared animation state (`anim.x`) when the animation owner hands
-over to another bar. Before, icons slid from one monitor to the other.
+- `kick()` clears the shared animation state (`anim.x`) when the animation owner
+  hands over to another bar. Before, icons slid from one monitor to the other.
+- `sync_monitors()` re-docks a second-monitor bar only when it is not docked
+  correctly (`docked_correctly`). Before, every setting-change message re-docked
+  it (`ABM_QUERYPOS`/`ABM_SETPOS`), which could put it a little off its place.
+  Each re-dock is logged as `Zweitleiste neu angedockt`.
 
 ### 7. Small additions
 
