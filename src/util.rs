@@ -460,6 +460,70 @@ pub unsafe fn paint_buffered(hwnd: HWND, f: impl FnOnce(HDC, i32, i32)) {
     EndPaint(hwnd, &ps);
 }
 
+/// Wie `paint_buffered`, aber für ein geschichtetes Fenster (`WS_EX_LAYERED`)
+/// mit Pro-Pixel-Alpha: Pixel in der Grundfarbe `key` bekommen Alpha `alpha`
+/// (0 = ganz durchsichtig, 255 = deckend), alles andere bleibt deckend.
+/// Nötig für die durchsichtige Leiste (UpdateLayeredWindow).
+pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, f: impl FnOnce(HDC, i32, i32)) {
+    let mut ps: PAINTSTRUCT = zeroed();
+    let hdc = BeginPaint(hwnd, &mut ps);
+    let mut rc: RECT = zeroed();
+    GetClientRect(hwnd, &mut rc);
+    let (w, h) = (rc.right, rc.bottom);
+    if w <= 0 || h <= 0 {
+        EndPaint(hwnd, &ps);
+        return;
+    }
+    let mut info: BITMAPINFO = zeroed();
+    info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+    info.bmiHeader.biWidth = w;
+    info.bmiHeader.biHeight = -h;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB as u32;
+    let mut bits: *mut std::ffi::c_void = null_mut();
+    let dc = CreateCompatibleDC(hdc);
+    let dib = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+    if dc.is_null() || dib.is_null() || bits.is_null() {
+        if !dib.is_null() {
+            DeleteObject(dib);
+        }
+        if !dc.is_null() {
+            DeleteDC(dc);
+        }
+        EndPaint(hwnd, &ps);
+        return;
+    }
+    let old = SelectObject(dc, dib);
+    f(dc, w, h);
+    // Grundfarbe durchsichtig machen, Rest deckend; vormultipliziertes BGRA.
+    let buf = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
+    let k = key & 0x00ff_ffff;
+    let a = alpha as u32;
+    for p in buf.iter_mut() {
+        let c = *p & 0x00ff_ffff;
+        if c == k {
+            let r = (c & 0xff) * a / 255;
+            let g = ((c >> 8) & 0xff) * a / 255;
+            let b = ((c >> 16) & 0xff) * a / 255;
+            *p = r | g << 8 | b << 16 | a << 24;
+        } else {
+            *p = c | 0xff00_0000;
+        }
+    }
+    let mut wr: RECT = zeroed();
+    GetWindowRect(hwnd, &mut wr);
+    let pos = POINT { x: wr.left, y: wr.top };
+    let size = SIZE { cx: w, cy: h };
+    let src = POINT { x: 0, y: 0 };
+    let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+    UpdateLayeredWindow(hwnd, hdc, &pos, &size, dc, &src, 0, &blend, ULW_ALPHA);
+    SelectObject(dc, old);
+    DeleteObject(dib);
+    DeleteDC(dc);
+    EndPaint(hwnd, &ps);
+}
+
 /// Datei, URI (ms-settings:, shell:, https:) oder Programm öffnen.
 pub unsafe fn shell_open(target: &str, args: &str, show: i32) {
     shell_exec_show("open", target, args, show);

@@ -110,6 +110,8 @@ Behavior that is easy to break, and the reason for each rule:
 `theme=<name>` in `settings.txt` picks a palette for bar, Start page, menus,
 quick settings, calendar, previews and tooltips. Values: `dark` (default and the
 old look), `oled`, `midnight`, `nord`, `light`. Unknown names fall back to `dark`.
+The taskbar right-click menu has a **Theme** submenu with one checkable entry per
+palette (IDs `ID_THEME + index`), so the file need not be edited by hand.
 
 - Palettes live in `theme.rs` as `Palette` structs (`bg, panel, field, border,
   hover, active, dim, text, sub`). `theme::pal()` returns the active one.
@@ -122,7 +124,31 @@ old look), `oled`, `midnight`, `nord`, `light`. Unknown names fall back to `dark
 - Hard-coded colors that stay fixed on purpose: status colors (red/amber/green),
   attention pulse, glow colors, close button, error text.
 
-### 8. Small additions
+### 8. Transparent bar (`src/bar.rs`, `src/util.rs`)
+
+`transparent=1` in `settings.txt` or the **Transparent bar** check in the taskbar
+menu makes the bar see-through:
+
+- `sync_transparency()` adds or removes `WS_EX_LAYERED` on every bar
+  (`SetWindowLongPtrW` + `SetWindowPos(SWP_FRAMECHANGED)`) and logs
+  `Durchsichtige Leiste: an/aus`.
+- `paint()` checks `layered_bar(hwnd)`. When layered, it skips the clock-only
+  fast path and draws into a 32-bit DIB via `util::paint_layered`. Pixels equal to
+  `pal().bg` get alpha `TRANSPARENT_ALPHA` (200, ≈78 %); every other pixel gets
+  alpha 255. The picture goes to Windows with `UpdateLayeredWindow`.
+- Hover fills, icons and text are not `pal().bg`, so they stay opaque. Antialiased
+  text edges are opaque too.
+- **No blur.** DWM acrylic/blur behind needs either a Direct2D/DirectComposition
+  surface or a non-layered window that never paints its background (GDI would
+  leave stale opaque pixels when a highlight disappears). That is a separate
+  rewrite of the bar renderer; do not fake it with `SetWindowCompositionAttribute`
+  on a layered window, it has no effect.
+- Measured idle on this PC (two displays, 60 s each, `theme=oled`, glow off, no
+  seconds): off 1.30 ms CPU/s, private 8.4 MB, working set 38.6 MB; on 0.78 ms
+  CPU/s, private 8.5 MB, working set 39.3 MB. The CPU difference is inside the
+  15.6 ms Windows CPU clock step, so treat it as equal.
+
+### 9. Small additions
 
 - `Cargo.toml`: feature `Win32_UI_Controls` (needed by the menu code).
 - `--menu-test` in `src/main.rs`: draws the power menu once and saves it to

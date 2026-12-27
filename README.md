@@ -56,7 +56,8 @@ Honest answer, based on what was measured and built – including where it is *n
 - **Taskbar** – apps grouped by AppUserModelID like Windows 11, pinning, drag & drop reordering, live window previews (DWM thumbnails), Win+1…9, middle-click for a new instance, mouse wheel to cycle a group's windows, jump lists (recent and frequent files) in the right-click menu
 - **Start menu** – all apps including Store apps, pinned apps, recently used apps and files (from jump lists and files opened from Start, newest first), search across apps, settings and files (Windows Search index), web search fallback, power menu with Sleep and Hibernate, and account menu
 - **Menus in the Start style** – the power menu, the Win+X menu and all taskbar right-click menus share the colors and spacing of the Start page; submenus open next to their row
-- **Color themes** – five palettes for the taskbar, Start page and menus: `dark` (default), `oled`, `midnight`, `nord`, `light`; set `theme=` in `settings.txt`, see Install
+- **Color themes** – five palettes for the taskbar, Start page and menus: `dark` (default), `oled`, `midnight`, `nord`, `light`; right-click the taskbar → Theme, or `theme=` in `settings.txt`
+- **Transparent bar** – optional see-through bar background (no blur); right-click the taskbar → Transparent bar
 - **Tabs in the Start menu** – tabs at the top of the Start page group your pinned apps (everyday, games, work, …). Click a tab to switch, click `+` to add one, and fill it in the “Add apps” view: click an app to add it, click again to remove it. Right-click an app to pin it to this or another tab
 - **Keyboard** – Win opens the Start menu; Win+S search, Win+X power-user menu, Win+A quick settings, Win+T moves keyboard focus into the taskbar (arrow keys, Enter, context-menu key, Esc)
 - **Screen readers** – UI Automation provider: the taskbar is exposed as a toolbar whose buttons have names, descriptions and can be invoked (Narrator, NVDA)
@@ -126,7 +127,7 @@ Settings (right-click the taskbar) are stored in `%APPDATA%\Lightbar\settings.tx
 
 ### Color themes
 
-The setting `theme=<name>` in `settings.txt` picks the colors of the taskbar, the Start page, menus, quick settings, the calendar, window previews and tooltips. It is a set of fixed palettes; it adds no transparency or background blur. Edits are picked up the next time a taskbar menu opens, or within 30 seconds.
+Right-click the taskbar → **Theme** picks the colors of the taskbar, the Start page, menus, quick settings, the calendar, window previews and tooltips. The same choice is stored as `theme=<name>` in `settings.txt`; edits to the file are picked up the next time a taskbar menu opens, or within 30 seconds. It is a set of fixed palettes; it adds no transparency or background blur.
 
 | Value | Look |
 |---|---|
@@ -137,6 +138,10 @@ The setting `theme=<name>` in `settings.txt` picks the colors of the taskbar, th
 | `light` | Light gray with dark text |
 
 Example: `theme=nord`. An unknown name keeps the default (`dark`).
+
+### Transparent bar
+
+Right-click the taskbar → **Transparent bar** (or `transparent=1` in `settings.txt`) makes the bar background see-through: the background is 78 % opaque, while icons, text and hover highlights stay fully opaque. There is no blur behind the bar. Measured idle cost on this PC (two displays, 60 s, glow off, clock without seconds): CPU 1.30 ms/s off vs 0.78 ms/s on (same within the 15.6 ms CPU clock step), private memory 8.4 MB vs 8.5 MB.
 
 A custom clock format can only be set there, e.g. `clock_format=HH:mm|ddd dd.MM.`: the picture syntax of Windows' `GetTimeFormatEx`/`GetDateFormatEx` (`H`/`HH` hours, `h` 12-hour, `mm` minutes, `ss` seconds, `tt` AM/PM, `d`/`dd` day, `ddd`/`dddd` weekday, `M`/`MM`/`MMM` month, `yy`/`yyyy` year, text in single quotes). The part after `|` is the second line (empty = one line; without `|` the date follows the menu choice); an empty value uses the regional format. The clock menu shows "Eigenes Format (settings.txt)" checked while one is set and opens the file. Edits are picked up the next time a taskbar menu opens, or within 30 seconds. Starts, exits, watchdog restarts and work-area corrections are logged to `%APPDATA%\Lightbar\lightbar.log` (no personal data). To quit Lightbar for good, use right-click → "Lightbar beenden" or `--uninstall`; killing the process makes the watchdog restart it.
 
