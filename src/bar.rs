@@ -2822,6 +2822,11 @@ unsafe fn kick(hwnd: HWND) {
     let prev = ANIM_OWNER.swap(hwnd, Ordering::Relaxed);
     if !prev.is_null() && prev != hwnd {
         KillTimer(prev, TIMER_ANIM);
+        // Andere Leiste (anderer Bildschirm, andere Breite und Skalierung):
+        // deren Positionen nicht übernehmen – sonst rutschen die Buttons beim
+        // Wechsel des Bildschirms erst an ihren Platz. Jeder Eintrag beginnt
+        // wieder beim Ziel (`or_insert` in `step_anim`).
+        with(|s| s.anim.x.clear());
     }
     SetTimer(hwnd, TIMER_ANIM, 16, None);
 }

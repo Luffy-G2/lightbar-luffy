@@ -1,7 +1,12 @@
-# Lightbar
+# Lightbar-omar
 
 A lightweight replacement for the Windows 11 taskbar and Start menu, written in Rust.
 Plain Win32 + GDI, no UI framework, a single ~650 KB executable using about 7 MB of RAM.
+
+> **This is a fork of [SauerExe/lightbar](https://github.com/SauerExe/lightbar).** It adds
+tabs, recent apps and recent files on the Start page, a Hibernate entry in the power
+menu, and menus in the Start page style. See [FORK.md](FORK.md) for every change and
+why it was made.
 
 ![Lightbar demo](docs/demo.gif)
 
@@ -49,7 +54,9 @@ Honest answer, based on what was measured and built – including where it is *n
 ## Features
 
 - **Taskbar** – apps grouped by AppUserModelID like Windows 11, pinning, drag & drop reordering, live window previews (DWM thumbnails), Win+1…9, middle-click for a new instance, mouse wheel to cycle a group's windows, jump lists (recent and frequent files) in the right-click menu
-- **Start menu** – all apps including Store apps, pinned apps, recently used files, search across apps, settings and files (Windows Search index), web search fallback, power and account menus
+- **Start menu** – all apps including Store apps, pinned apps, recently used apps and files (from jump lists and files opened from Start, newest first), search across apps, settings and files (Windows Search index), web search fallback, power menu with Sleep and Hibernate, and account menu
+- **Menus in the Start style** – the power menu, the Win+X menu and all taskbar right-click menus share the colors and spacing of the Start page; submenus open next to their row
+- **Tabs in the Start menu** – tabs at the top of the Start page group your pinned apps (everyday, games, work, …). Click a tab to switch, click `+` to add one, and fill it in the “Add apps” view: click an app to add it, click again to remove it. Right-click an app to pin it to this or another tab
 - **Keyboard** – Win opens the Start menu; Win+S search, Win+X power-user menu, Win+A quick settings, Win+T moves keyboard focus into the taskbar (arrow keys, Enter, context-menu key, Esc)
 - **Screen readers** – UI Automation provider: the taskbar is exposed as a toolbar whose buttons have names, descriptions and can be invoked (Narrator, NVDA)
 - **System tray** – takes over the notification-area icons, overflow flyout that respects Windows' "show icon" settings, optional icons in the accent colour
@@ -110,6 +117,9 @@ target\release\lightbar.exe --install
 | `lightbar.exe --restore` | only restore the Windows taskbar (e.g. after a crash) |
 | `lightbar.exe --usage-test` | query usage once, write the result to `%APPDATA%\Lightbar\usage-test.txt` |
 | `lightbar.exe --search-test <term>` | run an index search, write the result to `%APPDATA%\Lightbar\search-test.txt` |
+| `lightbar.exe --menu-test` | draw the power menu once, write the picture to `%APPDATA%\Lightbar\menu-test.bmp` |
+
+Start menu tabs are stored in `%APPDATA%\Lightbar\tabs.txt`: one line per tab, the name first, then the app IDs separated by tabs, e.g. `Spiele	Steam	Spotify`. On the first start the old `pins.txt` becomes the tab "Start", and an empty tab "Spiele" is added. If the file is missing or empty, the default set comes back. The apps you started from the Start menu are listed in `%APPDATA%\Lightbar\recent_apps.txt` (one `id<TAB>seconds` line each); the Start page sorts by the last use: that time, or the write time of the app's jump list. The files you opened from the Start menu are listed in `%APPDATA%\Lightbar\recent_docs.txt` (one `path<TAB>seconds` line each). The Start page also reads the jump lists of all apps, so recent files and folders show up without the Start menu. Context menus on the bar, the power menu and the Win+X menu use the colors and spacing of the Start page.
 
 Settings (right-click the taskbar) are stored in `%APPDATA%\Lightbar\settings.txt`. A custom clock format can only be set there, e.g. `clock_format=HH:mm|ddd dd.MM.`: the picture syntax of Windows' `GetTimeFormatEx`/`GetDateFormatEx` (`H`/`HH` hours, `h` 12-hour, `mm` minutes, `ss` seconds, `tt` AM/PM, `d`/`dd` day, `ddd`/`dddd` weekday, `M`/`MM`/`MMM` month, `yy`/`yyyy` year, text in single quotes). The part after `|` is the second line (empty = one line; without `|` the date follows the menu choice); an empty value uses the regional format. The clock menu shows "Eigenes Format (settings.txt)" checked while one is set and opens the file. Edits are picked up the next time a taskbar menu opens, or within 30 seconds. Starts, exits, watchdog restarts and work-area corrections are logged to `%APPDATA%\Lightbar\lightbar.log` (no personal data). To quit Lightbar for good, use right-click → "Lightbar beenden" or `--uninstall`; killing the process makes the watchdog restart it.
 
