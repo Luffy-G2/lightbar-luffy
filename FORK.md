@@ -94,10 +94,16 @@ Behavior that is easy to break, and the reason for each rule:
 
 - `kick()` clears the shared animation state (`anim.x`) when the animation owner
   hands over to another bar. Before, icons slid from one monitor to the other.
+- **Second-monitor bar stays at the screen edge.** Explorer keeps its own hidden
+  taskbar registered as an app bar on other displays (48 px at the bottom).
+  `ABM_SETPOS` placed Lightbar's bar above that reserve, so it floated 48 px
+  above the edge and jumped when Explorer changed its hidden bar. A secondary
+  bar now skips `ABM_QUERYPOS` and always docks at `edge_rect(monitor)`. Its
+  work area is fixed by `ensure_work_area` (log: `Arbeitsbereich korrigiert`).
+  The main bar keeps the old path (checkbox: `Andocken: gewünscht … bekommen …`).
 - `sync_monitors()` re-docks a second-monitor bar only when it is not docked
   correctly (`docked_correctly`). Before, every setting-change message re-docked
-  it (`ABM_QUERYPOS`/`ABM_SETPOS`), which could put it a little off its place.
-  Each re-dock is logged as `Zweitleiste neu angedockt`.
+  it. Each re-dock is logged as `Zweitleiste neu angedockt`.
 
 ### 7. Small additions
 
