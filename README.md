@@ -1,4 +1,4 @@
-# Lightbar-luufy
+# Lightbar-luffy
 
 A lightweight replacement for the Windows 11 taskbar and Start menu, written in Rust.
 Plain Win32 + GDI, no UI framework, a single ~650 KB executable using about 7 MB of RAM.
