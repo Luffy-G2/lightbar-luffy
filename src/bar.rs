@@ -5633,6 +5633,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         // Akzentfarbe geändert (Personalisierung) → neu einlesen.
         0x0320 | WM_SETTINGCHANGE => {
+            // Hintergrundbild oder Darstellung kann sich geändert haben: den
+            // gespeicherten Weichzeichner-Hintergrund neu aufnehmen lassen.
+            crate::util::invalidate_behind();
             let area = if msg == WM_SETTINGCHANGE { setting_area(lp) } else { None };
             let action = if msg == WM_SETTINGCHANGE { setting_action(wp as u32, area.as_deref()) } else { SettingAction::Look };
             let main = hwnd == self::hwnd();

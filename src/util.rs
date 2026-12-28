@@ -515,35 +515,44 @@ fn box_blur(buf: &mut [u32], w: i32, h: i32, radius: i32) {
 }
 
 /// Zwischenspeicher für den weichgezeichneten Hintergrund: Schlüssel
-/// (Fenster, Größe, Position), Zeitpunkt der Aufnahme und die Pixel.
+/// (Fenster, Größe, Position) und die Pixel.
 struct BehindCache {
     key: (isize, i32, i32, i32, i32),
-    at: std::time::Instant,
     px: std::sync::Arc<Vec<u32>>,
 }
 
-/// Hintergrund für das Fenster `hwnd` (Größe `w`×`h`). Die Aufnahme wird für
-/// kurze Zeit zwischengespeichert: das Umschalten von `WDA_EXCLUDEFROMCAPTURE`
-/// löst ein Neuzeichnen aus, und ohne Speicher würde sich das endlos wiederholen.
+fn cache() -> &'static std::sync::Mutex<Option<BehindCache>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<BehindCache>>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// Zwischenspeicher verwerfen: neu aufnehmen (Hintergrundbild geändert,
+/// Bildschirm geändert, Leiste neu gezeichnet).
+pub fn invalidate_behind() {
+    if let Ok(mut g) = cache().lock() {
+        *g = None;
+    }
+}
+
+/// Hintergrund für das Fenster `hwnd` (Größe `w`×`h`). Die Aufnahme wird
+/// gespeichert und nur nach `invalidate_behind` erneuert: das Umschalten von
+/// `WDA_EXCLUDEFROMCAPTURE` löst ein Neuzeichnen aus, und ohne Speicher würde
+/// sich das endlos wiederholen. Außerdem soll der Hintergrund nicht mitwandern.
 unsafe fn behind_for(hwnd: HWND, w: i32, h: i32) -> Option<std::sync::Arc<Vec<u32>>> {
     let mut wr: RECT = zeroed();
     GetWindowRect(hwnd, &mut wr);
     let key = (hwnd as isize, w, h, wr.left, wr.top);
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<BehindCache>>> = std::sync::OnceLock::new();
-    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(None));
-    {
-        if let Ok(g) = cache.lock() {
-            if let Some(c) = g.as_ref() {
-                if c.key == key && c.at.elapsed() < std::time::Duration::from_millis(1000) {
-                    return Some(c.px.clone());
-                }
+    if let Ok(g) = cache().lock() {
+        if let Some(c) = g.as_ref() {
+            if c.key == key {
+                return Some(c.px.clone());
             }
         }
     }
     let px = capture_blurred(hwnd, w, h, wr.left, wr.top)?;
     let arc = std::sync::Arc::new(px);
-    if let Ok(mut g) = cache.lock() {
-        *g = Some(BehindCache { key, at: std::time::Instant::now(), px: arc.clone() });
+    if let Ok(mut g) = cache().lock() {
+        *g = Some(BehindCache { key, px: arc.clone() });
     }
     Some(arc)
 }
