@@ -120,7 +120,8 @@ palette (IDs `ID_THEME + index`), so the file need not be edited by hand.
   surfaces; use the palette so light themes keep working.
 - `settings::load` and `settings::update` call `theme::set`, so the theme changes
   with the normal 30-second reload. `apply_style` also repaints the Start page.
-- No transparency or blur: palettes are plain colors.
+- Palettes are plain colors; transparency and the blur docks are painted on top
+  by the layered path (section 8) using the theme's `bg` and `hover` colors.
 - Hard-coded colors that stay fixed on purpose: status colors (red/amber/green),
   attention pulse, glow colors, close button, error text.
 
@@ -202,17 +203,17 @@ key `transparent=1` is read as 22 %.
 - Check: screen pixels inside the bar (PowerShell `CopyFromScreen`) must change
   with the wallpaper behind the bar. With an opaque bar they equal `pal().bg`
   exactly.
-- Hover fills, icons and text are not `pal().bg`, so they stay opaque. Antialiased
-  text edges are opaque too.
-- **No blur.** DWM acrylic/blur behind needs either a Direct2D/DirectComposition
-  surface or a non-layered window that never paints its background (GDI would
-  leave stale opaque pixels when a highlight disappears). That is a separate
-  rewrite of the bar renderer; do not fake it with `SetWindowCompositionAttribute`
-  on a layered window, it has no effect.
-- Measured idle on this PC (two displays, 60 s each, `theme=midnight`, glow
-  off, no seconds): off 0.78 ms CPU/s, private 8.9 MB, working set 41.7 MB; on
-  0.78 ms CPU/s, private 9.0 MB, working set 42.5 MB. Equal CPU; about +0.1 MB
-  private memory and +0.8 MB working set.
+- Alpha ramps with the distance to `pal().bg`: tiles and hover fills are
+  partly see-through, icons and text become opaque (see the `SURF`/`SOLID` ramp
+  in `paint_layered`).
+- Blur is done without DWM acrylic (that needs Direct2D/DirectComposition or a
+  non-layered window): section 8 takes one screen picture behind the bar, blurs
+  it and shows it in the dock pills. `SetWindowCompositionAttribute` has no
+  effect on a layered window; do not use it.
+- Measured idle on this PC (two displays, 60 s each, glow off, no seconds):
+  transparency off 0.78 ms CPU/s, private 8.9 MB, working set 41.7 MB; on at
+  100 % with blur 0.39–1.04 ms CPU/s, private 9.0–9.2 MB, working set
+  40.4–40.5 MB. The difference is noise; blur costs no measurable idle CPU.
 
 ### 9. Small additions
 
@@ -246,7 +247,7 @@ target\release\lightbar.exe --install
 `--install` copies the exe to `%LOCALAPPDATA%\Programs\Lightbar`, creates the task
 "Lightbar", closes a running instance and starts the new one.
 
-At the time of writing: 180 tests pass, 4 ignored.
+At the time of writing: 192 tests pass, 4 ignored.
 
 ## How this fork was checked
 

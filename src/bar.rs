@@ -1865,6 +1865,17 @@ unsafe fn bar_menu(hwnd: HWND) {
         ],
         Some(live),
     );
+    // Regler-Vorschau gilt nur, solange das Menü offen ist: bei Abbruch (Esc,
+    // Fokusverlust) oder jeder anderen Wahl wieder die echten Einstellungen
+    // zeigen. Die Regler-Fälle räumen selbst auf.
+    if id != ID_TRANSPARENCY && id != ID_BLUR {
+        PREVIEW_ALPHA.store(255, Ordering::Relaxed);
+        PREVIEW_BLUR.store(255, Ordering::Relaxed);
+        sync_transparency();
+        for b in all_bars() {
+            InvalidateRect(b, null(), 0);
+        }
+    }
     match id {
         1 => shell_open("taskmgr.exe", "", SW_SHOWNORMAL),
         // Auch die Auswahl der sichtbaren Tray-Icons: wir lesen dieselbe Einstellung.
@@ -5028,7 +5039,7 @@ unsafe fn paint(hwnd: HWND) {
         let radius = blur_radius(if pb != 255 { pb } else { settings.blur });
         let mut crc: RECT = zeroed();
         GetClientRect(hwnd, &mut crc);
-        let docks = dock_rects(&l, dpi, crc.right);
+        let docks = dock_rects(&l, dpi, crc.right, crc.bottom, vertical);
         paint_layered(hwnd, pal().bg, alpha, radius, &docks, dock_alpha(alpha), body);
     } else {
         paint_buffered(hwnd, body);
@@ -5051,15 +5062,29 @@ fn grow_pill(c: RECT, pad_x: i32, pad_y: i32, min_w: i32) -> RECT {
 /// und der Systembereich (Tray, Eingabesprache, Status, Uhr). Beide sind etwas
 /// länger als ihr Inhalt und haben eine Mindestbreite – auch ohne App-Symbole
 /// bleibt so eine sichtbare Pille.
-fn dock_rects(l: &Layout, dpi: u32, bar_w: i32) -> Vec<RECT> {
-    let (px_, py) = (px(dpi, 20), px(dpi, 5));
+fn dock_rects(l: &Layout, dpi: u32, bar_w: i32, bar_h: i32, vertical: bool) -> Vec<RECT> {
+    // Lange Achse: waagerechte Leiste = x, senkrechte Leiste = y.
+    let (long_pad, short_pad) = (px(dpi, 20), px(dpi, 5));
     let mut out = Vec::new();
-    for (bbox, min_w) in [(icon_cluster(l), px(dpi, 260)), (system_cluster(l), px(dpi, 220))] {
+    for (bbox, min_long) in [(icon_cluster(l), px(dpi, 260)), (system_cluster(l), px(dpi, 220))] {
         let Some(c) = bbox else { continue };
-        let mut r = grow_pill(c, px_, py, min_w);
-        r.left = r.left.max(0);
-        r.right = r.right.min(bar_w);
-        if r.right - r.left > 8 {
+        let mut r = if vertical {
+            let t = RECT { left: c.top, top: c.left, right: c.bottom, bottom: c.right };
+            let g = grow_pill(t, long_pad, short_pad, min_long);
+            RECT { left: g.top, top: g.left, right: g.bottom, bottom: g.right }
+        } else {
+            grow_pill(c, long_pad, short_pad, min_long)
+        };
+        let long = if vertical {
+            r.top = r.top.max(0);
+            r.bottom = r.bottom.min(bar_h);
+            r.bottom - r.top
+        } else {
+            r.left = r.left.max(0);
+            r.right = r.right.min(bar_w);
+            r.right - r.left
+        };
+        if long > 8 {
             out.push(r);
         }
     }
@@ -5630,9 +5655,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     update_kbd(hwnd, false);
                     update_fullscreen(hwnd);
                     ensure_work_area(hwnd);
-                    // Nur das neue Vordergrundfenster prüfen; der volle Durchgang
-                    // (EnumWindows je Leiste) läuft bei Arbeitsbereich-,
-                    // Bildschirm- und Einstellungsänderungen.
+                    // `fullscreen_on` prüft zuerst das neue Vordergrundfenster und
+                    // sucht nur bei Bedarf per EnumWindows weiter (Vollbild ohne
+                    // Fokus auf einem anderen Bildschirm).
                     secondaries_fullscreen();
                     fit_foreground();
                     kick(hwnd);

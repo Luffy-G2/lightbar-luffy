@@ -205,7 +205,7 @@ pub struct Settings {
     /// der Bildschirm dahinter erscheint weichgezeichnet.
     pub transparency: u8,
     /// Stärke der Unschärfe hinter den Symbolen in Prozent (0 = scharf,
-    /// 100 = stark); Standard 40 entspricht dem bisherigen Radius 12.
+    /// 100 = stark); Standard 40 ergibt Radius 24 px (`bar::blur_radius`).
     pub blur: u8,
 }
 

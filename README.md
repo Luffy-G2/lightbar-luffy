@@ -127,7 +127,7 @@ Settings (right-click the taskbar) are stored in `%APPDATA%\Lightbar\settings.tx
 
 ### Color themes
 
-Right-click the taskbar → **Theme** picks the colors of the taskbar, the Start page, menus, quick settings, the calendar, window previews and tooltips. The same choice is stored as `theme=<name>` in `settings.txt`; edits to the file are picked up the next time a taskbar menu opens, or within 30 seconds. It is a set of fixed palettes; it adds no transparency or background blur.
+Right-click the taskbar → **Theme** picks the colors of the taskbar, the Start page, menus, quick settings, the calendar, window previews and tooltips. The same choice is stored as `theme=<name>` in `settings.txt`; edits to the file are picked up the next time a taskbar menu opens, or within 30 seconds. It is a set of fixed palettes; transparency and the blur docks use the colors of the active theme.
 
 | Value | Look |
 |---|---|

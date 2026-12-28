@@ -522,16 +522,16 @@ struct BehindCache {
     px: std::sync::Arc<Vec<u32>>,
 }
 
-fn cache() -> &'static std::sync::Mutex<Option<BehindCache>> {
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<BehindCache>>> = std::sync::OnceLock::new();
-    CACHE.get_or_init(|| std::sync::Mutex::new(None))
+fn cache() -> &'static std::sync::Mutex<Vec<BehindCache>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Vec<BehindCache>>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(Vec::new()))
 }
 
 /// Zwischenspeicher verwerfen: neu aufnehmen (Hintergrundbild geändert,
 /// Bildschirm geändert, Leiste neu gezeichnet).
 pub fn invalidate_behind() {
     if let Ok(mut g) = cache().lock() {
-        *g = None;
+        g.clear();
     }
 }
 
@@ -544,16 +544,19 @@ unsafe fn behind_for(hwnd: HWND, w: i32, h: i32, radius: i32) -> Option<std::syn
     GetWindowRect(hwnd, &mut wr);
     let key = (hwnd as isize, w, h, wr.left, wr.top, radius);
     if let Ok(g) = cache().lock() {
-        if let Some(c) = g.as_ref() {
-            if c.key == key {
-                return Some(c.px.clone());
-            }
+        if let Some(c) = g.iter().find(|c| c.key == key) {
+            return Some(c.px.clone());
         }
     }
     let px = capture_blurred(hwnd, w, h, wr.left, wr.top, radius)?;
     let arc = std::sync::Arc::new(px);
     if let Ok(mut g) = cache().lock() {
-        *g = Some(BehindCache { key, px: arc.clone() });
+        // Je Fenster ein Eintrag (Haupt- und Zweitleiste), höchstens vier.
+        g.retain(|c| c.key != key);
+        if g.len() >= 4 {
+            g.remove(0);
+        }
+        g.push(BehindCache { key, px: arc.clone() });
     }
     Some(arc)
 }
