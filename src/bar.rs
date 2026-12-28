@@ -5024,17 +5024,75 @@ unsafe fn paint(hwnd: HWND) {
         // der übrige Desktop ist scharf zu sehen.
         let preview = PREVIEW_ALPHA.load(Ordering::Relaxed);
         let alpha = if preview != 255 { preview } else { transparent_alpha(settings.transparency) };
-        let blur_rect = icon_cluster(&l).map(|c| {
-            // Waagerecht etwas länger als die Symbole selbst, senkrecht knapp.
-            let (px_, py) = (px(dpi, 14), px(dpi, 5));
-            RECT { left: c.left - px_, top: c.top - py, right: c.right + px_, bottom: c.bottom + py }
-        });
         let pb = PREVIEW_BLUR.load(Ordering::Relaxed);
         let radius = blur_radius(if pb != 255 { pb } else { settings.blur });
-        paint_layered(hwnd, pal().bg, alpha, radius, blur_rect, dock_alpha(alpha), body);
+        let mut crc: RECT = zeroed();
+        GetClientRect(hwnd, &mut crc);
+        let docks = dock_rects(&l, dpi, crc.right);
+        paint_layered(hwnd, pal().bg, alpha, radius, &docks, dock_alpha(alpha), body);
     } else {
         paint_buffered(hwnd, body);
     }
+}
+
+/// Pille um einen Bereich: waagerecht `pad_x`, senkrecht `pad_y` größer, und
+/// mindestens `min_w` breit (mittig erweitert).
+fn grow_pill(c: RECT, pad_x: i32, pad_y: i32, min_w: i32) -> RECT {
+    let mut r = RECT { left: c.left - pad_x, top: c.top - pad_y, right: c.right + pad_x, bottom: c.bottom + pad_y };
+    if r.right - r.left < min_w {
+        let add = (min_w - (r.right - r.left) + 1) / 2;
+        r.left -= add;
+        r.right += add;
+    }
+    r
+}
+
+/// Glas-Pillen der Leiste (Kundenkoordinaten): die Symbolgruppe in der Mitte
+/// und der Systembereich (Tray, Eingabesprache, Status, Uhr). Beide sind etwas
+/// länger als ihr Inhalt und haben eine Mindestbreite – auch ohne App-Symbole
+/// bleibt so eine sichtbare Pille.
+fn dock_rects(l: &Layout, dpi: u32, bar_w: i32) -> Vec<RECT> {
+    let (px_, py) = (px(dpi, 20), px(dpi, 5));
+    let mut out = Vec::new();
+    for (bbox, min_w) in [(icon_cluster(l), px(dpi, 260)), (system_cluster(l), px(dpi, 220))] {
+        let Some(c) = bbox else { continue };
+        let mut r = grow_pill(c, px_, py, min_w);
+        r.left = r.left.max(0);
+        r.right = r.right.min(bar_w);
+        if r.right - r.left > 8 {
+            out.push(r);
+        }
+    }
+    out
+}
+
+/// Rechteck um den Systembereich rechts: Tray-Symbole, Überlauf-Pfeil,
+/// Eingabesprache, Status und Uhr; `None`, wenn nichts davon da ist.
+fn system_cluster(l: &Layout) -> Option<RECT> {
+    let mut out: Option<RECT> = None;
+    let mut add = |r: &RECT| {
+        if r.right > r.left && r.bottom > r.top {
+            out = Some(match out {
+                None => *r,
+                Some(u) => RECT {
+                    left: u.left.min(r.left),
+                    top: u.top.min(r.top),
+                    right: u.right.max(r.right),
+                    bottom: u.bottom.max(r.bottom),
+                },
+            });
+        }
+    };
+    for t in &l.tray {
+        add(t);
+    }
+    if let Some(c) = &l.chevron {
+        add(c);
+    }
+    add(&l.kbd);
+    add(&l.status);
+    add(&l.clock);
+    out
 }
 
 /// Rechteck um die Symbolgruppe der Leiste (Start, Suche, Aufgabenansicht,
@@ -6044,6 +6102,22 @@ mod tests {
 
     const TERMINAL_OLD: &str = r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.21.2361.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe";
     const TERMINAL_NEW: &str = r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.22.10352.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe";
+
+    #[test]
+    fn grow_pill_keeps_min_width() {
+        let c = RECT { left: 500, top: 8, right: 540, bottom: 40 };
+        // Mit Polsterung 20 px: 80 breit; Mindestbreite 260 → je 90 dazu.
+        let r = grow_pill(c, 20, 5, 260);
+        assert_eq!(r.right - r.left, 260);
+        assert_eq!(r.left, 390);
+        assert_eq!(r.right, 650);
+        assert_eq!(r.top, 3);
+        assert_eq!(r.bottom, 45);
+        // Breit genug: nur Polsterung.
+        let wide = RECT { left: 100, top: 8, right: 600, bottom: 40 };
+        let r2 = grow_pill(wide, 20, 5, 260);
+        assert_eq!((r2.left, r2.right), (80, 620));
+    }
 
     #[test]
     fn dock_alpha_grows_with_transparency() {

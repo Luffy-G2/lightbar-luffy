@@ -639,10 +639,10 @@ fn round_mask(x: i32, y: i32, r: &RECT, rad: i32) -> u32 {
 
 /// Wie `paint_buffered`, aber für ein geschichtetes Fenster (`WS_EX_LAYERED`)
 /// mit Pro-Pixel-Alpha: die Grundfläche `key` wird um `alpha` durchsichtig
-/// (0 = ganz durchsichtig, 255 = deckend). Nur im Rechteck `blur_rect` (Pille,
-/// Kundenkoordinaten) wird der Bildschirm dahinter aufgenommen und
+/// (0 = ganz durchsichtig, 255 = deckend). Nur in den Rechtecken `blur_rects`
+/// (Pillen, Kundenkoordinaten) wird der Bildschirm dahinter aufgenommen und
 /// weichgezeichnet; außerhalb sieht man den Desktop scharf durch.
-pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, blur_rect: Option<RECT>, dock: u8, f: impl FnOnce(HDC, i32, i32)) {
+pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, blur_rects: &[RECT], dock: u8, f: impl FnOnce(HDC, i32, i32)) {
     let mut ps: PAINTSTRUCT = zeroed();
     let hdc = BeginPaint(hwnd, &mut ps);
     let mut rc: RECT = zeroed();
@@ -687,12 +687,9 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, b
     // Bis hierher gilt jedes Pixel als Fläche, ab `SOLID` als Text/Symbol.
     const SURF: i32 = 60;
     const SOLID: i32 = 110;
-    // Weichgezeichneter Bildschirm hinter der Leiste, nur im Rechteck der
-    // Symbolgruppe und nur wenn durchsichtig.
-    let behind = match blur_rect {
-        Some(br) if alpha < 255 => behind_for(hwnd, w, h, radius).map(|p| (p, br)),
-        _ => None,
-    };
+    // Weichgezeichneter Bildschirm hinter der Leiste, nur in den Pillen und
+    // nur wenn durchsichtig.
+    let behind = if alpha < 255 && !blur_rects.is_empty() { behind_for(hwnd, w, h, radius) } else { None };
     let wu = w as usize;
     // Schleier über der Symbol-Pille ("Dock") in 0..255; der Wert kommt aus der
     // Transparenz (siehe `bar::dock_alpha`): mehr Transparenz → dunklere Pille.
@@ -712,10 +709,12 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, b
             ((base + SURF as u32) * (SOLID as u32 - SURF as u32 - t) + 255 * t) / (SOLID as u32 - SURF as u32)
         };
         let mut m = 0u32;
-        if let Some((_, br)) = &behind {
+        if behind.is_some() {
             let (x, y) = ((i % wu) as i32, (i / wu) as i32);
-            let rad = ((br.bottom - br.top).min(br.right - br.left) / 2).max(1);
-            m = round_mask(x, y, br, rad);
+            for br in blur_rects {
+                let rad = ((br.bottom - br.top).min(br.right - br.left) / 2).max(1);
+                m = m.max(round_mask(x, y, br, rad));
+            }
         }
         // Mindestens 1: Windows lässt Mausklicks durch Fensterstellen mit Alpha 0
         // hindurch. Bei 100 % wäre die ganze Leistenfläche sonst nicht klickbar.
@@ -724,7 +723,7 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, b
         let mut pg = g as u32 * a / 255;
         let mut pr = r as u32 * a / 255;
         let mut a_out = a;
-        if let Some((bh, _)) = &behind {
+        if let Some(bh) = &behind {
             if m > 0 {
                 if let Some(q) = bh.get(i) {
                     // Weichgezeichneten Hintergrund einbacken: Das Pixel wird dort

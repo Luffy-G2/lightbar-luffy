@@ -178,13 +178,16 @@ key `transparent=1` is read as 22 %.
   uses the preview value while dragging. On release the value is saved and
   `invalidate_behind()` forces a new picture with the new radius (the radius is
   also part of the cache key).
-  `paint_layered(hwnd, key, alpha, radius, blur_rect, f)` only mixes in the
-  blurred picture inside `blur_rect`, a pill with a soft edge (`round_mask`);
-  outside, the classic premultiplied pixel stays, so the desktop shows through
-  sharp. `bar::icon_cluster(&l)` gives the rectangle of Start, search, Task view,
-  `more` and `tasks`, padded by 14 logical px left/right and 5 px top/bottom; the
-  pill radius is half its height.
-  If `blur_rect` is `None`, no picture is taken at all. The picture is cached
+  `paint_layered(hwnd, key, alpha, radius, blur_rects, dock, f)` only mixes in
+  the blurred picture inside the given pills (`&[RECT]`), each with a soft edge
+  (`round_mask`); outside, the classic premultiplied pixel stays, so the desktop
+  shows through sharp. `bar::dock_rects(&l, dpi, bar_w)` builds two pills:
+  `icon_cluster(&l)` (Start, search, Task view, `more`, `tasks`, min 260 px) and
+  `system_cluster(&l)` (tray, chevron, kbd, status, clock, min 220 px).
+  `grow_pill` adds 20 logical px left/right and 5 px top/bottom, and widens
+  around the centre to the minimum width; `dock_rects` clamps to the bar.
+  The pill radius is half its height. If `blur_rects` is empty, no picture is
+  taken at all. The picture is cached
   per window/rectangle/radius and not live: it is taken again only when that key
   changes or `util::invalidate_behind()` is called; the bar calls that on every
   `WM_SETTINGCHANGE` (new wallpaper, look changes). Caching also stops a repaint
