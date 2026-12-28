@@ -469,7 +469,8 @@ fn box_blur(buf: &mut [u32], w: i32, h: i32, radius: i32) {
     }
     let r = radius as usize;
     let mut tmp = vec![0u32; w * h];
-    // Waagerecht: buf → tmp
+    // Waagerecht: buf → tmp. Geteilt wird durch die Zahl der Pixel im Fenster,
+    // damit schmale Ränder (die Leiste ist nur 48 px hoch) nicht dunkler werden.
     for y in 0..h {
         let row = y * w;
         for ch in 0..3u32 {
@@ -479,8 +480,8 @@ fn box_blur(buf: &mut [u32], w: i32, h: i32, radius: i32) {
                 sum += (buf[row + x] >> sh) & 0xff;
             }
             for x in 0..w {
-                let n = (2 * r + 1) as u32;
-                let v = sum / n;
+                let cnt = ((x + r).min(w - 1) - x.saturating_sub(r) + 1) as u32;
+                let v = sum / cnt;
                 tmp[row + x] = (tmp[row + x] & !(0xff << sh)) | (v << sh);
                 if x + r + 1 < w {
                     sum += (buf[row + x + r + 1] >> sh) & 0xff;
@@ -492,7 +493,6 @@ fn box_blur(buf: &mut [u32], w: i32, h: i32, radius: i32) {
         }
     }
     // Senkrecht: tmp → buf
-    let n = (2 * r + 1) as u32;
     for x in 0..w {
         for ch in 0..3u32 {
             let sh = ch * 8;
@@ -501,7 +501,8 @@ fn box_blur(buf: &mut [u32], w: i32, h: i32, radius: i32) {
                 sum += (tmp[y * w + x] >> sh) & 0xff;
             }
             for y in 0..h {
-                let v = sum / n;
+                let cnt = ((y + r).min(h - 1) - y.saturating_sub(r) + 1) as u32;
+                let v = sum / cnt;
                 buf[y * w + x] = (buf[y * w + x] & !(0xff << sh)) | (v << sh);
                 if y + r + 1 < h {
                     sum += (tmp[(y + r + 1) * w + x] >> sh) & 0xff;
@@ -918,7 +919,36 @@ impl<K: std::hash::Hash + Eq + Clone, V> Lru<K, V> {
 
 #[cfg(test)]
 mod tests {
-    use super::write_atomic;
+    use super::{box_blur, round_mask, write_atomic};
+    use windows_sys::Win32::Foundation::RECT;
+
+    #[test]
+    fn box_blur_softens_and_zero_radius_keeps() {
+        // Eine Zeile mit einem hellen Punkt in der Mitte.
+        let make = || vec![0u32, 0, 0, 0, 0, 0x00ff_ffff, 0, 0, 0, 0, 0];
+        let mut sharp = make();
+        box_blur(&mut sharp, 11, 1, 0);
+        assert_eq!(sharp, make());
+        let mut soft = make();
+        box_blur(&mut soft, 11, 1, 2);
+        box_blur(&mut soft, 11, 1, 2);
+        let center = soft[5] & 0xff;
+        assert!(center < 255 && center > 0, "Mitte {center}");
+        assert!(soft[3] & 0xff > 0 && soft[7] & 0xff > 0, "Nachbarn heller");
+        assert!(soft[0] & 0xff <= soft[3] & 0xff);
+    }
+
+    #[test]
+    fn round_mask_inside_and_outside() {
+        let r = RECT { left: 10, top: 10, right: 110, bottom: 50 };
+        let rad = (r.bottom - r.top) / 2;
+        assert_eq!(round_mask(60, 30, &r, rad), 255);
+        assert_eq!(round_mask(5, 30, &r, rad), 0);
+        assert_eq!(round_mask(60, 5, &r, rad), 0);
+        // Ecke oben links liegt außerhalb der Pille, Mitte des linken Bogens innen.
+        assert_eq!(round_mask(11, 11, &r, rad), 0);
+        assert!(round_mask(20, 30, &r, rad) > 0);
+    }
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("lightbar-test-{tag}-{}", std::process::id()));

@@ -1769,6 +1769,7 @@ const MONITOR_IDS: usize = 50;
 /// Menü-IDs der Farbsätze (Index in `Theme::ALL`) und der durchsichtige Leiste.
 const ID_THEME: usize = 130;
 const ID_TRANSPARENCY: usize = 30;
+const ID_BLUR: usize = 31;
 
 fn theme_label(t: crate::theme::Theme) -> &'static str {
     use crate::theme::Theme;
@@ -1800,10 +1801,10 @@ unsafe fn bar_menu(hwnd: HWND) {
     let secondary = hwnd != self::hwnd();
     let last = if secondary { Item::Cmd(20, t!("Auf diesem Bildschirm ausblenden", "Hide on this display")) } else { Item::Cmd(3, t!("Lightbar beenden", "Quit Lightbar")) };
     // Vorschau: beim Ziehen am Regler ändert sich die Leiste sofort.
-    let live = |id: usize, v: u8| {
-        if id == ID_TRANSPARENCY {
-            preview_transparency(v);
-        }
+    let live = |id: usize, v: u8| match id {
+        ID_TRANSPARENCY => preview_transparency(v),
+        ID_BLUR => preview_blur(v),
+        _ => {}
     };
     let id = menus::popup_with(
         hwnd,
@@ -1838,7 +1839,10 @@ unsafe fn bar_menu(hwnd: HWND) {
             ),
             Item::Sub(
                 t!("Durchsichtige Leiste", "Transparent bar"),
-                vec![Item::Slider(ID_TRANSPARENCY, t!("Durchsichtigkeit", "Transparency"), s.transparency, 100)],
+                vec![
+                    Item::Slider(ID_TRANSPARENCY, t!("Durchsichtigkeit", "Transparency"), s.transparency, 100),
+                    Item::Slider(ID_BLUR, t!("Unschärfe", "Blur"), s.blur, 100),
+                ],
             ),
             Item::Check(23, t!("Suche anzeigen", "Show search"), s.taskbar_search && crate::display::search_mode() > 0),
             Item::Check(24, t!("Aufgabenansicht anzeigen", "Show Task view"), crate::display::task_view_button()),
@@ -1878,6 +1882,18 @@ unsafe fn bar_menu(hwnd: HWND) {
             crate::settings::update(|st| st.transparency = pct);
             PREVIEW_ALPHA.store(255, Ordering::Relaxed);
             apply_style(false);
+        }
+        ID_BLUR => {
+            let v = match menus::last_slider() {
+                Some((id, v)) if id == ID_BLUR => v,
+                _ => s.blur,
+            };
+            crate::settings::update(|st| st.blur = v);
+            PREVIEW_BLUR.store(255, Ordering::Relaxed);
+            crate::util::invalidate_behind();
+            for b in all_bars() {
+                InvalidateRect(b, null(), 0);
+            }
         }
         n if (ID_THEME..ID_THEME + crate::theme::Theme::ALL.len()).contains(&n) => {
             let th = crate::theme::Theme::ALL[n - ID_THEME];
@@ -4645,6 +4661,28 @@ pub unsafe fn preview_transparency(pct: u8) {
     }
 }
 
+/// Größter Weichzeichner-Radius in Pixeln (bei Unschärfe = 100 %).
+const BLUR_MAX_RADIUS: i32 = 30;
+
+/// Radius des Weichzeichners für eine Stärke in Prozent (0 = scharf).
+/// 40 % → 12 px, wie der frühere feste Wert.
+fn blur_radius(pct: u8) -> i32 {
+    (pct.min(100) as i32 * BLUR_MAX_RADIUS + 50) / 100
+}
+
+/// Vorschau der Unschärfe während des Ziehens; 255 = keine Vorschau.
+static PREVIEW_BLUR: AtomicU8 = AtomicU8::new(255);
+
+/// Regler gezogen: Unschärfe sofort umstellen und Leisten neu zeichnen.
+pub unsafe fn preview_blur(pct: u8) {
+    // Der Radius steckt im Schlüssel des Zwischenspeichers: neuer Radius →
+    // neue Aufnahme mit neuer Unschärfe.
+    PREVIEW_BLUR.store(pct.min(100), Ordering::Relaxed);
+    for b in all_bars() {
+        InvalidateRect(b, null(), 0);
+    }
+}
+
 /// Ist diese Leiste geschichtet (durchsichtig)? Dann zeichnet `paint_layered`.
 unsafe fn layered_bar(hwnd: HWND) -> bool {
     GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED as isize != 0
@@ -4949,7 +4987,9 @@ unsafe fn paint(hwnd: HWND) {
             let p = px(dpi, 5);
             RECT { left: c.left - p, top: c.top - p, right: c.right + p, bottom: c.bottom + p }
         });
-        paint_layered(hwnd, pal().bg, alpha, 12, blur_rect, body);
+        let pb = PREVIEW_BLUR.load(Ordering::Relaxed);
+        let radius = blur_radius(if pb != 255 { pb } else { settings.blur });
+        paint_layered(hwnd, pal().bg, alpha, radius, blur_rect, body);
     } else {
         paint_buffered(hwnd, body);
     }
@@ -5962,6 +6002,15 @@ mod tests {
 
     const TERMINAL_OLD: &str = r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.21.2361.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe";
     const TERMINAL_NEW: &str = r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.22.10352.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe";
+
+    #[test]
+    fn blur_radius_mapping() {
+        assert_eq!(blur_radius(0), 0);
+        assert_eq!(blur_radius(40), 12);
+        assert_eq!(blur_radius(100), 30);
+        assert_eq!(blur_radius(250), 30);
+        assert!(blur_radius(100) > blur_radius(60) && blur_radius(60) > blur_radius(20));
+    }
 
     #[test]
     fn status_glyph_hit() {

@@ -154,7 +154,15 @@ key `transparent=1` is read as 22 %.
   right-click (no menu) and other clicks. Alpha 1 looks the same.
 - Blur behind the icons (no Direct2D): `behind_for` takes one screen picture of
   the bar rectangle with `BitBlt` while the bar window has `WDA_EXCLUDEFROMCAPTURE`
-  set, so it does not catch itself. `box_blur` (radius 12, two passes) softens it.
+  set, so it does not catch itself. `box_blur` (two passes, dividing by the
+  real window size so thin edges do not darken) softens it. The radius comes
+  from the setting `blur=` (0–100, default 40): `blur_radius(40) = 12`,
+  `blur_radius(100) = 30`, `0` skips the blur. The **Transparent bar** submenu
+  has `Item::Slider(ID_BLUR, …, s.blur, 100)`; its live callback is
+  `preview_blur`, which sets `PREVIEW_BLUR` (255 = off) and repaints; the paint
+  uses the preview value while dragging. On release the value is saved and
+  `invalidate_behind()` forces a new picture with the new radius (the radius is
+  also part of the cache key).
   `paint_layered(hwnd, key, alpha, radius, blur_rect, f)` only mixes in the
   blurred picture inside `blur_rect`, a pill with a soft edge (`round_mask`);
   outside, the classic premultiplied pixel stays, so the desktop shows through

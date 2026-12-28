@@ -204,11 +204,14 @@ pub struct Settings {
     /// wird um diesen Anteil durchsichtig, Symbole und Text bleiben deckend;
     /// der Bildschirm dahinter erscheint weichgezeichnet.
     pub transparency: u8,
+    /// Stärke der Unschärfe hinter den Symbolen in Prozent (0 = scharf,
+    /// 100 = stark); Standard 40 entspricht dem bisherigen Radius 12.
+    pub blur: u8,
 }
 
 // Usage-Anzeige standardmäßig aus: Sie liest lokale Logins und nutzt nicht
 // offiziell dokumentierte Schnittstellen – das soll man bewusst einschalten.
-const DEFAULTS: Settings = Settings { glow: GlowStyle::Aurora, mono_tray: false, clock_seconds: false, show_usage: false, usage_claude: true, usage_codex: true, start_logo: StartLogo::Orb, presentation: false, start_avatar: true, language: crate::i18n::LangSetting::Auto, input_lang: true, taskbar_search: false, week_numbers: false, bar_size: BarSize::Auto, clock_display: ClockDisplay::DateTime, clock_format: String::new(), bar_font: BarFont::SegoeVariable, clock_bold: false, theme: crate::theme::Theme::Dark, transparency: 0 };
+const DEFAULTS: Settings = Settings { glow: GlowStyle::Aurora, mono_tray: false, clock_seconds: false, show_usage: false, usage_claude: true, usage_codex: true, start_logo: StartLogo::Orb, presentation: false, start_avatar: true, language: crate::i18n::LangSetting::Auto, input_lang: true, taskbar_search: false, week_numbers: false, bar_size: BarSize::Auto, clock_display: ClockDisplay::DateTime, clock_format: String::new(), bar_font: BarFont::SegoeVariable, clock_bold: false, theme: crate::theme::Theme::Dark, transparency: 0, blur: 40 };
 
 static CURRENT: Mutex<Option<Settings>> = Mutex::new(None);
 /// Zeilen aus settings.txt, die diese Version nicht kennt. Beim Speichern
@@ -241,6 +244,7 @@ const KNOWN: &[&str] = &[
     "clock_bold",
     "theme",
     "transparency",
+    "blur",
     "transparent",
 ];
 
@@ -280,6 +284,7 @@ fn parse(text: &str) -> (Settings, Vec<String>) {
             "clock_bold" => s.clock_bold = on,
             "theme" => s.theme = crate::theme::Theme::parse(v).unwrap_or(s.theme),
             "transparency" => s.transparency = v.parse::<i32>().unwrap_or(0).clamp(0, 100) as u8,
+            "blur" => s.blur = v.parse::<i32>().unwrap_or(40).clamp(0, 100) as u8,
             // Alte Ja/Nein-Einstellung (erste Fassung): an = 22 % durchsichtig.
             "transparent" if on => s.transparency = s.transparency.max(22),
             _ => {
@@ -297,7 +302,7 @@ fn parse(text: &str) -> (Settings, Vec<String>) {
 fn serialize(s: &Settings, extra: &[String]) -> String {
     let b = |v: bool| if v { "1" } else { "0" };
     let mut text = format!(
-        "glow={}\nmono_tray={}\nclock_seconds={}\nshow_usage={}\nusage_claude={}\nusage_codex={}\nstart_logo={}\npresentation={}\nstart_avatar={}\nlanguage={}\ninput_lang={}\ntaskbar_search={}\nweek_numbers={}\nbar_size={}\nclock_display={}\nclock_format={}\nbar_font={}\nclock_bold={}\ntheme={}\ntransparency={}\n",
+        "glow={}\nmono_tray={}\nclock_seconds={}\nshow_usage={}\nusage_claude={}\nusage_codex={}\nstart_logo={}\npresentation={}\nstart_avatar={}\nlanguage={}\ninput_lang={}\ntaskbar_search={}\nweek_numbers={}\nbar_size={}\nclock_display={}\nclock_format={}\nbar_font={}\nclock_bold={}\ntheme={}\ntransparency={}\nblur={}\n",
         s.glow.key(),
         b(s.mono_tray),
         b(s.clock_seconds),
@@ -318,7 +323,8 @@ fn serialize(s: &Settings, extra: &[String]) -> String {
         s.bar_font.key(),
         b(s.clock_bold),
         s.theme.key(),
-        s.transparency
+        s.transparency,
+        s.blur
     );
     for line in extra {
         text.push_str(line);
@@ -530,6 +536,19 @@ mod tests {
         assert!(!serialize(&old, &extra).contains("transparent="));
         assert_eq!(parse("transparency=500\n").0.transparency, 100);
         assert_eq!(parse("transparency=-3\n").0.transparency, 0);
+    }
+
+    #[test]
+    fn blur_round_trip_and_clamp() {
+        assert_eq!(parse("").0.blur, 40);
+        let (s, extra) = parse("blur=75\n");
+        assert_eq!(s.blur, 75);
+        assert!(extra.is_empty());
+        assert!(serialize(&s, &extra).contains("blur=75\n"));
+        assert_eq!(parse("blur=0\n").0.blur, 0);
+        assert_eq!(parse("blur=500\n").0.blur, 100);
+        assert_eq!(parse("blur=-3\n").0.blur, 0);
+        assert_eq!(parse("blur=abc\n").0.blur, 40);
     }
 
     #[test]
