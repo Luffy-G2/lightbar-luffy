@@ -124,18 +124,31 @@ palette (IDs `ID_THEME + index`), so the file need not be edited by hand.
 - Hard-coded colors that stay fixed on purpose: status colors (red/amber/green),
   attention pulse, glow colors, close button, error text.
 
-### 8. Transparent bar (`src/bar.rs`, `src/util.rs`)
+### 8. Transparent bar with slider (`src/bar.rs`, `src/util.rs`, `src/menus.rs`)
 
-`transparent=1` in `settings.txt` or the **Transparent bar** check in the taskbar
-menu makes the bar see-through:
+`transparency=<percent>` (0–80) in `settings.txt`, or the **Transparent bar**
+submenu with its slider in the taskbar menu, makes the bar see-through. The old
+key `transparent=1` is read as 22 %.
 
+- `transparent_alpha(pct)` = `255 - 255 * pct / 100` (0 = off). `paint()` uses
+  `PREVIEW_ALPHA` while the slider is dragged, else the setting.
+- The menu has a new `Item::Slider(id, label, value, max)` / `Kind::Slider`.
+  `popup_with(owner, items, Some(live))` takes a plain `fn(usize, u8)` callback
+  that fires on every value change while dragging (`drag_slider`); the bar uses
+  it for `preview_transparency`, which flips `WS_EX_LAYERED` on the bars and
+  repaints. On mouse-up the menu returns the slider id and the value is read with
+  `menus::last_slider()`. `slider_value()` / `slider_x()` hold the mapping and are
+  covered by `slider_value_follows_track`.
 - `sync_transparency()` adds or removes `WS_EX_LAYERED` on every bar
   (`SetWindowLongPtrW` + `SetWindowPos(SWP_FRAMECHANGED)`) and logs
   `Durchsichtige Leiste: an/aus`.
 - `paint()` checks `layered_bar(hwnd)`. When layered, it skips the clock-only
-  fast path and draws into a 32-bit DIB via `util::paint_layered`. Pixels equal to
-  `pal().bg` get alpha `TRANSPARENT_ALPHA` (200, ≈78 %); every other pixel gets
-  alpha 255. The picture goes to Windows with `UpdateLayeredWindow`.
+  fast path and draws into a 32-bit DIB via `util::paint_layered`. The picture
+  goes to Windows with `UpdateLayeredWindow`.
+- Alpha is no longer only for exact `pal().bg`: `paint_layered` measures the
+  channel distance to the background. Distance ≤ 60 (base, field, border, hover,
+  active tiles) gets `alpha + distance`, up to 110 it ramps to 255, above that
+  (text, icons) it is 255. So tiles behind icons are see-through too.
 - Two traps in `paint_layered`, both fixed: `UpdateLayeredWindow` needs a screen
   DC (`GetDC(NULL)`), not the paint DC of the window – otherwise it fails and
   nothing changes. And `COLORREF` is `0x00BBGGRR` while a 32-bit DIB stores

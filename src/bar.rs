@@ -1766,9 +1766,9 @@ unsafe fn set_language(l: crate::i18n::LangSetting) {
 
 /// Menü-IDs der Bildschirm-Auswahl (eine pro Bildschirm).
 const MONITOR_IDS: usize = 50;
-/// Menü-IDs der Farbsätze (Index in `Theme::ALL`) und der durchsichtigen Leiste.
+/// Menü-IDs der Farbsätze (Index in `Theme::ALL`) und der durchsichtige Leiste.
 const ID_THEME: usize = 130;
-const ID_TRANSPARENT: usize = 30;
+const ID_TRANSPARENCY: usize = 30;
 
 fn theme_label(t: crate::theme::Theme) -> &'static str {
     use crate::theme::Theme;
@@ -1799,7 +1799,13 @@ unsafe fn bar_menu(hwnd: HWND) {
     screens.push(Item::Check(19, t!("Auf weiteren Bildschirmen anzeigen", "Show on additional displays"), crate::display::new_monitors()));
     let secondary = hwnd != self::hwnd();
     let last = if secondary { Item::Cmd(20, t!("Auf diesem Bildschirm ausblenden", "Hide on this display")) } else { Item::Cmd(3, t!("Lightbar beenden", "Quit Lightbar")) };
-    let id = menus::popup(
+    // Vorschau: beim Ziehen am Regler ändert sich die Leiste sofort.
+    let live = |id: usize, v: u8| {
+        if id == ID_TRANSPARENCY {
+            preview_transparency(v);
+        }
+    };
+    let id = menus::popup_with(
         hwnd,
         &[
             Item::Cmd(1, t!("Task-Manager", "Task Manager")),
@@ -1830,7 +1836,10 @@ unsafe fn bar_menu(hwnd: HWND) {
                 t!("Farbsatz", "Theme"),
                 crate::theme::Theme::ALL.iter().enumerate().map(|(n, &th)| Item::Check(ID_THEME + n, theme_label(th), s.theme == th)).collect(),
             ),
-            Item::Check(ID_TRANSPARENT, t!("Durchsichtige Leiste", "Transparent bar"), s.transparent),
+            Item::Sub(
+                t!("Durchsichtige Leiste", "Transparent bar"),
+                vec![Item::Slider(ID_TRANSPARENCY, t!("Durchsichtigkeit", "Transparency"), s.transparency, 80)],
+            ),
             Item::Check(23, t!("Suche anzeigen", "Show search"), s.taskbar_search && crate::display::search_mode() > 0),
             Item::Check(24, t!("Aufgabenansicht anzeigen", "Show Task view"), crate::display::task_view_button()),
             Item::Check(29, t!("Automatisch ausblenden", "Auto-hide"), autohide_on()),
@@ -1850,6 +1859,7 @@ unsafe fn bar_menu(hwnd: HWND) {
             Item::Sep,
             last,
         ],
+        Some(live),
     );
     match id {
         1 => shell_open("taskmgr.exe", "", SW_SHOWNORMAL),
@@ -1859,8 +1869,14 @@ unsafe fn bar_menu(hwnd: HWND) {
         11 => crate::glow::set_style(GlowStyle::Accent),
         12 => crate::glow::set_style(GlowStyle::Neon),
         13 => crate::glow::set_style(GlowStyle::Off),
-        ID_TRANSPARENT => {
-            crate::settings::update(|s| s.transparent = !s.transparent);
+        ID_TRANSPARENCY => {
+            // Wert aus dem Regler übernehmen (zuletzt gemeldeter Wert).
+            let pct = match menus::last_slider() {
+                Some((id, v)) if id == ID_TRANSPARENCY => v,
+                _ => s.transparency,
+            };
+            crate::settings::update(|st| st.transparency = pct);
+            PREVIEW_ALPHA.store(0, Ordering::Relaxed);
             apply_style(false);
         }
         n if (ID_THEME..ID_THEME + crate::theme::Theme::ALL.len()).contains(&n) => {
@@ -4608,23 +4624,33 @@ struct PaintGroup {
     ind: f32,
 }
 
-/// Deckkraft der Grundfläche der durchsichtigen Leiste (0–255).
-const TRANSPARENT_ALPHA: u8 = 200;
+/// Deckkraft der Grundfläche (0–255) für eine Durchsichtigkeit in Prozent
+/// (0 = aus, also deckend). 22 % → 199 (≈ 78 % deckend), 80 % → 51.
+fn transparent_alpha(pct: u8) -> u8 {
+    let p = (pct as u32).min(80);
+    (255 - 255 * p / 100) as u8
+}
+
+/// Vorschau-Deckkraft während des Ziehens am Regler; 0 = keine Vorschau.
+static PREVIEW_ALPHA: AtomicU8 = AtomicU8::new(0);
+
+/// Regler gezogen: Leiste sofort passend durchsichtig zeichnen.
+pub unsafe fn preview_transparency(pct: u8) {
+    let a = transparent_alpha(pct.min(80));
+    PREVIEW_ALPHA.store(if a >= 255 { 0 } else { a.max(1) }, Ordering::Relaxed);
+    set_layered(pct > 0);
+    for b in all_bars() {
+        InvalidateRect(b, null(), 0);
+    }
+}
 
 /// Ist diese Leiste geschichtet (durchsichtig)? Dann zeichnet `paint_layered`.
 unsafe fn layered_bar(hwnd: HWND) -> bool {
     GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED as isize != 0
 }
 
-/// Durchsichtige Leiste an/aus: `WS_EX_LAYERED` auf allen Leisten setzen oder
-/// entfernen. Nur die Grundfläche (`pal().bg`) ist dann teils durchsichtig;
-/// Symbole, Text und Hover-Flächen bleiben deckend.
-unsafe fn sync_transparency() {
-    let want = crate::settings::get().transparent;
-    static LAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
-    if LAST.swap(want as u8, Ordering::Relaxed) != want as u8 {
-        crate::util::log(&format!("Durchsichtige Leiste: {}", if want { "an" } else { "aus" }));
-    }
+/// `WS_EX_LAYERED` auf allen Leisten setzen oder entfernen.
+unsafe fn set_layered(want: bool) {
     for b in all_bars() {
         if b.is_null() || IsWindow(b) == 0 {
             continue;
@@ -4639,6 +4665,16 @@ unsafe fn sync_transparency() {
             InvalidateRect(b, null(), 0);
         }
     }
+}
+
+/// Durchsichtige Leiste an/aus nach den Einstellungen.
+unsafe fn sync_transparency() {
+    let want = crate::settings::get().transparency > 0;
+    static LAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+    if LAST.swap(want as u8, Ordering::Relaxed) != want as u8 {
+        crate::util::log(&format!("Durchsichtige Leiste: {}", if want { "an" } else { "aus" }));
+    }
+    set_layered(want);
 }
 
 unsafe fn paint(hwnd: HWND) {
@@ -4903,8 +4939,11 @@ unsafe fn paint(hwnd: HWND) {
         }
     };
     if layered {
-        // Durchsichtige Leiste: Grundfläche 78 % deckend, Symbole und Text deckend.
-        paint_layered(hwnd, pal().bg, TRANSPARENT_ALPHA, body);
+        // Durchsichtige Leiste: Grundfläche und Flächen teils durchsichtig,
+        // Symbole und Text deckend.
+        let preview = PREVIEW_ALPHA.load(Ordering::Relaxed);
+        let alpha = if preview != 0 { preview } else { transparent_alpha(settings.transparency) };
+        paint_layered(hwnd, pal().bg, alpha, body);
     } else {
         paint_buffered(hwnd, body);
     }

@@ -57,7 +57,7 @@ Honest answer, based on what was measured and built – including where it is *n
 - **Start menu** – all apps including Store apps, pinned apps, recently used apps and files (from jump lists and files opened from Start, newest first), search across apps, settings and files (Windows Search index), web search fallback, power menu with Sleep and Hibernate, and account menu
 - **Menus in the Start style** – the power menu, the Win+X menu and all taskbar right-click menus share the colors and spacing of the Start page; submenus open next to their row
 - **Color themes** – five palettes for the taskbar, Start page and menus: `dark` (default), `oled`, `midnight`, `nord`, `light`; right-click the taskbar → Theme, or `theme=` in `settings.txt`
-- **Transparent bar** – optional see-through bar background (no blur); right-click the taskbar → Transparent bar
+- **Transparent bar** – optional see-through bar background with a 0–80 % slider in the taskbar menu (no blur)
 - **Tabs in the Start menu** – tabs at the top of the Start page group your pinned apps (everyday, games, work, …). Click a tab to switch, click `+` to add one, and fill it in the “Add apps” view: click an app to add it, click again to remove it. Right-click an app to pin it to this or another tab
 - **Keyboard** – Win opens the Start menu; Win+S search, Win+X power-user menu, Win+A quick settings, Win+T moves keyboard focus into the taskbar (arrow keys, Enter, context-menu key, Esc)
 - **Screen readers** – UI Automation provider: the taskbar is exposed as a toolbar whose buttons have names, descriptions and can be invoked (Narrator, NVDA)
@@ -141,7 +141,11 @@ Example: `theme=nord`. An unknown name keeps the default (`dark`).
 
 ### Transparent bar
 
-Right-click the taskbar → **Transparent bar** (or `transparent=1` in `settings.txt`) makes the bar background see-through: the background is 78 % opaque, while icons, text and hover highlights stay fully opaque. There is no blur behind the bar. Measured idle cost on this PC (two displays, 60 s each, `theme=midnight`, glow off, clock without seconds): CPU 0.78 ms/s off and 0.78 ms/s on (equal), private memory 8.9 MB vs 9.0 MB, working set 41.7 MB vs 42.5 MB. So the cost is about +0.1 MB private memory and no measurable CPU in idle.
+Right-click the taskbar → **Transparent bar** opens a slider (0–80 %) that sets how see-through the bar is. The bar changes live while you drag; release to keep the value. The same value is stored as `transparency=<percent>` in `settings.txt` (0 = off). The old key `transparent=1` counts as 22 %.
+
+The bar base and the flat hover/active tiles behind icons become see-through by that share; icons, text and the edge line stay fully opaque. There is no blur behind the bar.
+
+Measured idle cost on this PC (two displays, 60 s each, `theme=midnight`, glow off, clock without seconds): CPU 0.78 ms/s off and 0.78 ms/s on (equal), private memory 8.9 MB vs 9.0 MB, working set 41.7 MB vs 42.5 MB. So the cost is about +0.1 MB private memory and no measurable CPU in idle. That measurement was taken at 22 % (the old fixed value).
 
 A custom clock format can only be set there, e.g. `clock_format=HH:mm|ddd dd.MM.`: the picture syntax of Windows' `GetTimeFormatEx`/`GetDateFormatEx` (`H`/`HH` hours, `h` 12-hour, `mm` minutes, `ss` seconds, `tt` AM/PM, `d`/`dd` day, `ddd`/`dddd` weekday, `M`/`MM`/`MMM` month, `yy`/`yyyy` year, text in single quotes). The part after `|` is the second line (empty = one line; without `|` the date follows the menu choice); an empty value uses the regional format. The clock menu shows "Eigenes Format (settings.txt)" checked while one is set and opens the file. Edits are picked up the next time a taskbar menu opens, or within 30 seconds. Starts, exits, watchdog restarts and work-area corrections are logged to `%APPDATA%\Lightbar\lightbar.log` (no personal data). To quit Lightbar for good, use right-click → "Lightbar beenden" or `--uninstall`; killing the process makes the watchdog restart it.
 

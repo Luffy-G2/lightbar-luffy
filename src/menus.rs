@@ -31,6 +31,10 @@ pub enum Item<'a> {
     Label(&'a str),
     Sep,
     Sub(&'a str, Vec<Item<'a>>),
+    /// Schieberegler: Kennung, Beschriftung, Wert, Hchstwert (0..=max).
+    /// Ziehen mit der Maus ändert den Wert; beim Loslassen gilt die Kennung
+    /// als gewählt, der Wert steht dann in `last_slider()`.
+    Slider(usize, &'a str, u8, u8),
 }
 
 #[derive(Clone, Copy)]
@@ -40,6 +44,7 @@ enum Kind {
     Label,
     Sep,
     Sub,
+    Slider(u8, u8),
 }
 
 /// Ein Eintrag des Menüs; Untereinträge nur bei `Sub`.
@@ -102,6 +107,12 @@ thread_local! {
     static MENU: RefCell<Option<Menu>> = const { RefCell::new(None) };
     static HWND_MENU: Cell<HWND> = const { Cell::new(null_mut()) };
     static FONTS: Cell<(u32, HFONT, HFONT)> = const { Cell::new((0, null_mut(), null_mut())) };
+    /// Rückruf während des Ziehens an einem Schieberegler (Vorschau).
+    static LIVE: Cell<Option<fn(usize, u8)>> = const { Cell::new(None) };
+    /// Zuletzt gewählter Reglerwert (Kennung, Wert).
+    static LAST_SLIDER: Cell<Option<(usize, u8)>> = const { Cell::new(None) };
+    /// Regler, der gerade gezogen wird: Spalte und Eintrag.
+    static DRAG: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
 }
 
 static MENU_OPEN: AtomicBool = AtomicBool::new(false);
@@ -137,6 +148,7 @@ fn nodes(items: &[Item]) -> Vec<Node> {
             Item::Label(l) => Node { label: l.to_string(), id: 0, kind: Kind::Label, kids: Vec::new() },
             Item::Sep => Node { label: String::new(), id: 0, kind: Kind::Sep, kids: Vec::new() },
             Item::Sub(l, sub) => Node { label: l.to_string(), id: 0, kind: Kind::Sub, kids: nodes(sub) },
+            Item::Slider(id, l, v, max) => Node { label: l.to_string(), id: *id, kind: Kind::Slider((*v).min(*max), *max), kids: Vec::new() },
         })
         .collect()
 }
@@ -158,6 +170,10 @@ unsafe fn layout(level: &mut Level, dc: HDC, dpi: u32) {
         }
         if let Kind::Sub = n.kind {
             extra += px(dpi, 22);
+        }
+        if let Kind::Slider(..) = n.kind {
+            // Platz für Wert und Bahn rechts.
+            extra += px(dpi, 178);
         }
         w = w.max(text_width(dc, &n.label, font) + px(dpi, 2 * SIDE) + extra);
     }
@@ -275,6 +291,23 @@ unsafe fn draw(m: &Menu, dc: HDC, w: i32, h: i32) {
                 round(dc, &row, pal().hover, px(d, 6));
             }
             let mut left = row.left + px(d, SIDE);
+            if let Kind::Slider(v, max) = n.kind {
+                // Beschriftung links, Wert und Bahn rechts, Knopf auf dem Wert.
+                let (tl, tr, ty) = track_geom(d, &row);
+                text(dc, &n.label, &RECT { left, right: tl - px(d, 44), ..row }, font, pal().text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                let vt = format!("{v} %");
+                text(dc, &vt, &RECT { left: tl - px(d, 44), right: tl - px(d, 8), ..row }, font, pal().sub, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                let th = px(d, 4).max(2);
+                round(dc, &RECT { left: tl, top: ty - th / 2, right: tr, bottom: ty + th / 2 }, mix(pal().bg, pal().text, 0.22), th / 2);
+                let kx = slider_x(tl, tr, v, max);
+                if kx > tl {
+                    round(dc, &RECT { left: tl, top: ty - th / 2, right: kx, bottom: ty + th / 2 }, accent(), th / 2);
+                }
+                let kr = px(d, 6).max(3);
+                round(dc, &RECT { left: kx - kr, top: ty - kr, right: kx + kr, bottom: ty + kr }, pal().text, kr);
+                y += px(d, ITEM_H);
+                continue;
+            }
             if let Kind::Check(on) = n.kind {
                 if on {
                     let cr = RECT { left: row.left + px(d, 8), right: left + px(d, 12), ..row };
@@ -312,6 +345,69 @@ fn hit(m: &Menu, x: i32, y: i32) -> Option<(usize, usize)> {
         }
     }
     None
+}
+
+/// Bahn eines Schiebereglers in einer Zeile: (links, rechts, Mitte).
+fn track_geom(d: u32, row: &RECT) -> (i32, i32, i32) {
+    let tw = px(d, 96);
+    let tr = row.right - px(d, 14);
+    (tr - tw, tr, (row.top + row.bottom) / 2)
+}
+
+/// Knopfposition (x) für Wert und Höchstwert auf der Bahn.
+fn slider_x(tl: i32, tr: i32, v: u8, max: u8) -> i32 {
+    let f = if max > 0 { (v.min(max)) as f32 / max as f32 } else { 0.0 };
+    tl + ((tr - tl) as f32 * f).round() as i32
+}
+
+/// Wert für die Mausposition x auf der Bahn.
+fn slider_value(tl: i32, tr: i32, x: i32, max: u8) -> u8 {
+    let span = (tr - tl).max(1);
+    let f = ((x - tl) as f32 / span as f32).clamp(0.0, 1.0);
+    (f * max as f32).round() as u8
+}
+
+/// Rechteck der Zeile (li, i) in Fensterkoordinaten.
+fn row_rect(m: &Menu, li: usize, i: usize) -> Option<RECT> {
+    let level = m.levels.get(li)?;
+    let d = m.dpi;
+    let mut top = level.y + px(d, PAD);
+    for (k, n) in level.items.iter().enumerate() {
+        let h = if n.is_sep() { px(d, SEP_H) } else { px(d, ITEM_H) };
+        if k == i {
+            return Some(RECT { left: level.x + px(d, 4), top, right: level.x + level.w - px(d, 4), bottom: top + h });
+        }
+        top += h;
+    }
+    None
+}
+
+/// Gerade gezogenen Schieberegler auf die Mausposition x setzen; ruft den
+/// Vorschau-Rückruf, wenn sich der Wert ändert.
+unsafe fn drag_slider(hwnd: HWND, x: i32) {
+    let Some((li, i)) = DRAG.with(|d| d.get()) else { return };
+    let mut changed: Option<(usize, u8)> = None;
+    MENU.with(|m| {
+        let mut g = m.borrow_mut();
+        let Some(m) = g.as_mut() else { return };
+        let dpi = m.dpi;
+        let Some(row) = row_rect(m, li, i) else { return };
+        let (tl, tr, _) = track_geom(dpi, &row);
+        let Some(node) = m.levels.get_mut(li).and_then(|l| l.items.get_mut(i)) else { return };
+        let Kind::Slider(v, max) = node.kind else { return };
+        let nv = slider_value(tl, tr, x, max);
+        if nv != v {
+            node.kind = Kind::Slider(nv, max);
+            changed = Some((node.id, nv));
+        }
+    });
+    if let Some((id, v)) = changed {
+        LAST_SLIDER.with(|c| c.set(Some((id, v))));
+        InvalidateRect(hwnd, null(), 0);
+        if let Some(f) = LIVE.with(|l| l.get()) {
+            f(id, v);
+        }
+    }
 }
 
 /// Untermenü zum Eintrag (li, i) öffnen; ohne Untermenü nichts.
@@ -397,6 +493,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_MOUSEACTIVATE => MA_ACTIVATE as LRESULT,
         WM_MOUSEMOVE => {
             let (x, y) = xy(lp);
+            // Schieberegler gezogen: nur den Wert setzen.
+            if DRAG.with(|d| d.get()).is_some() {
+                drag_slider(hwnd, x);
+                return 0;
+            }
             let mut sub = None;
             let mut shrunk = false;
             let mut changed = false;
@@ -438,8 +539,28 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             0
         }
+        WM_LBUTTONDOWN => {
+            let (x, y) = xy(lp);
+            let hitr = MENU.with(|m| m.borrow().as_ref().and_then(|m| hit(m, x, y)));
+            if let Some((li, i)) = hitr {
+                let is_slider = MENU.with(|m| m.borrow().as_ref().and_then(|m| m.levels.get(li)?.items.get(i).map(|n| matches!(n.kind, Kind::Slider(..)))).unwrap_or(false));
+                if is_slider {
+                    DRAG.with(|d| d.set(Some((li, i))));
+                    drag_slider(hwnd, x);
+                }
+            }
+            0
+        }
         WM_LBUTTONUP => {
             let (x, y) = xy(lp);
+            // Schieberegler losgelassen: Wert übernehmen, Menü mit seiner Kennung schließen.
+            if let Some((li, i)) = DRAG.with(|d| d.get()) {
+                DRAG.with(|d| d.set(None));
+                drag_slider(hwnd, x);
+                let id = MENU.with(|m| m.borrow().as_ref().and_then(|m| m.levels.get(li)?.items.get(i).map(|n| n.id))).unwrap_or(0);
+                finish(hwnd, id);
+                return 0;
+            }
             let mut pick: Option<(usize, usize, usize, bool)> = None;
             MENU.with(|m| {
                 if let Some(g) = m.borrow().as_ref() {
@@ -580,12 +701,25 @@ unsafe fn ensure_window() -> HWND {
 
 /// Menü am Mauszeiger zeigen, gewählte ID zurückgeben (0 = abgebrochen).
 pub unsafe fn popup(owner: HWND, items: &[Item]) -> usize {
+    popup_with(owner, items, None)
+}
+
+/// Zuletzt mit einem Schieberegler gewählter Wert (Kennung, Wert).
+pub fn last_slider() -> Option<(usize, u8)> {
+    LAST_SLIDER.with(|c| c.get())
+}
+
+/// Wie `popup`, meldet Schieberegler-Werte aber schon während des Ziehens an
+/// `live` (Vorschau). `live` muss bis zum Ende des Aufrufs gültig bleiben.
+pub unsafe fn popup_with(owner: HWND, items: &[Item], live: Option<fn(usize, u8)>) -> usize {
     // Automatisch ausgeblendete Leiste: nach dem Öffnen/Schließen nachsehen.
     crate::bar::autohide_wake_later();
     let hwnd = ensure_window();
     if hwnd.is_null() {
         return 0;
     }
+    LIVE.with(|l| l.set(live));
+    LAST_SLIDER.with(|c| c.set(None));
     let dpi = GetDpiForWindow(owner).max(96);
     let mut anchor: POINT = zeroed();
     GetCursorPos(&mut anchor);
@@ -637,6 +771,8 @@ pub unsafe fn popup(owner: HWND, items: &[Item]) -> usize {
         DispatchMessageW(&msg);
     }
     MENU_OPEN.store(false, Ordering::Relaxed);
+    LIVE.with(|l| l.set(None));
+    DRAG.with(|d| d.set(None));
     ReleaseCapture();
     ShowWindow(hwnd, SW_HIDE);
     let chosen = MENU.with(|m| m.borrow_mut().take().and_then(|m| m.chosen)).unwrap_or(0);
@@ -805,6 +941,21 @@ pub unsafe fn winx(owner: HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slider_value_follows_track() {
+        let (tl, tr, max) = (100, 196, 80);
+        assert_eq!(slider_value(tl, tr, tl - 20, max), 0);
+        assert_eq!(slider_value(tl, tr, tl, max), 0);
+        assert_eq!(slider_value(tl, tr, tr, max), 80);
+        assert_eq!(slider_value(tl, tr, tr + 50, max), 80);
+        assert_eq!(slider_value(tl, tr, (tl + tr) / 2, max), 40);
+        // Umkehrung: Knopfposition eines Werts ergibt denselben Wert.
+        for v in [0u8, 1, 22, 40, 79, 80] {
+            let x = slider_x(tl, tr, v, max);
+            assert_eq!(slider_value(tl, tr, x, max), v);
+        }
+    }
 
     fn at(x: i32, y: i32) -> LPARAM {
         (((y as u32) << 16) | (x as u32 & 0xffff)) as LPARAM

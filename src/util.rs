@@ -496,24 +496,37 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, f: impl FnOnce
     }
     let old = SelectObject(dc, dib);
     f(dc, w, h);
-    // Grundfarbe durchsichtig machen, Rest deckend; vormultipliziertes BGRA.
+    // Durchsichtigkeit aus dem Abstand zur Grundfarbe ableiten, vormultipliziertes
+    // BGRA: Grundfläche = `alpha`, Flächen (Feld, Rahmen, Hover, Aktiv) etwas
+    // deckender, Text und Symbole voll deckend.
     // Achtung: COLORREF ist 0x00BBGGRR, ein 32-Bit-DIB liegt als B,G,R,A im
-    // Speicher – die Grundfarbe muss also für den Vergleich getauscht werden.
+    // Speicher – die Kanäle müssen also getauscht verglichen werden.
     let buf = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
-    let swap = |c: COLORREF| -> u32 { ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff) };
-    let k = swap(key);
-    let a = alpha as u32;
+    let r0 = (key & 0xff) as i32;
+    let g0 = ((key >> 8) & 0xff) as i32;
+    let b0 = ((key >> 16) & 0xff) as i32;
+    let base = alpha as u32;
+    // Bis hierher gilt jedes Pixel als Fläche, ab `SOLID` als Text/Symbol.
+    const SURF: i32 = 60;
+    const SOLID: i32 = 110;
     for p in buf.iter_mut() {
         let c = *p & 0x00ff_ffff;
-        if c == k {
-            // bg, g, r jeweils vormultiplizieren (Reihenfolge egal: gleicher Faktor).
-            let b = (c & 0xff) * a / 255;
-            let g = ((c >> 8) & 0xff) * a / 255;
-            let r = ((c >> 16) & 0xff) * a / 255;
-            *p = b | g << 8 | r << 16 | a << 24;
+        let b = (c & 0xff) as i32;
+        let g = ((c >> 8) & 0xff) as i32;
+        let r = ((c >> 16) & 0xff) as i32;
+        let dist = (r - r0).abs().max((g - g0).abs()).max((b - b0).abs());
+        let a: u32 = if dist <= SURF {
+            (base + dist as u32).min(255)
+        } else if dist >= SOLID {
+            255
         } else {
-            *p = c | 0xff00_0000;
-        }
+            let t = (dist - SURF) as u32;
+            ((base + SURF as u32) * (SOLID as u32 - SURF as u32 - t) + 255 * t) / (SOLID as u32 - SURF as u32)
+        };
+        let pb = b as u32 * a / 255;
+        let pg = g as u32 * a / 255;
+        let pr = r as u32 * a / 255;
+        *p = pb | pg << 8 | pr << 16 | a << 24;
     }
     let mut wr: RECT = zeroed();
     GetWindowRect(hwnd, &mut wr);
