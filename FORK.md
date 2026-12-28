@@ -152,12 +152,20 @@ key `transparent=1` is read as 22 %.
   alpha is raised to 1: Windows passes mouse clicks through layered-window
   pixels with alpha 0, so at 100 % the whole empty bar area would ignore the
   right-click (no menu) and other clicks. Alpha 1 looks the same.
+- Full screen per display: `window_fullscreen(w, bar)` holds the old
+  foreground test; `fullscreen_on(bar)` returns true if the foreground window
+  matches or if an `EnumWindows` scan (`enum_fullscreen`, skipping hidden and
+  cloaked windows) finds a full screen window on the bar's display.
+  `update_fullscreen` and `secondaries_fullscreen` use it, so the bar stays
+  hidden over a full screen video even when the focus is on another display.
 - Blur behind the icons (no Direct2D): `behind_for` takes one screen picture of
   the bar rectangle with `BitBlt` while the bar window has `WDA_EXCLUDEFROMCAPTURE`
   set, so it does not catch itself. `box_blur` (two passes, dividing by the
   real window size so thin edges do not darken) softens it. The radius comes
-  from the setting `blur=` (0–100, default 40): `blur_radius(40) = 12`,
-  `blur_radius(100) = 30`, `0` skips the blur. The **Transparent bar** submenu
+  from the setting `blur=` (0–100, default 40): `blur_radius(40) = 24`,
+  `blur_radius(100) = 60`, `0` skips the blur. Inside the pill the alpha is
+  raised to at least `PILL_ALPHA` (72, ≈ 28 % background) so the blur stays
+  visible at 100 % transparency. The **Transparent bar** submenu
   has `Item::Slider(ID_BLUR, …, s.blur, 100)`; its live callback is
   `preview_blur`, which sets `PREVIEW_BLUR` (255 = off) and repaints; the paint
   uses the preview value while dragging. On release the value is saved and

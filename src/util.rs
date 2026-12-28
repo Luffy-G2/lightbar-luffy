@@ -694,6 +694,9 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, b
         _ => None,
     };
     let wu = w as usize;
+    // Milchglas-Schleier im Pillenbereich: damit bleibt die Unschärfe auch bei
+    // 100 % Durchsichtigkeit deutlich sichtbar (mindestens ~28 % Grundfarbe).
+    const PILL_ALPHA: u32 = 72;
     for (i, p) in buf.iter_mut().enumerate() {
         let c = *p & 0x00ff_ffff;
         let b = (c & 0xff) as i32;
@@ -708,21 +711,26 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, b
             let t = (dist - SURF) as u32;
             ((base + SURF as u32) * (SOLID as u32 - SURF as u32 - t) + 255 * t) / (SOLID as u32 - SURF as u32)
         };
+        let mut m = 0u32;
+        if let Some((_, br)) = &behind {
+            let (x, y) = ((i % wu) as i32, (i / wu) as i32);
+            let rad = ((br.bottom - br.top).min(br.right - br.left) / 2).max(1);
+            m = round_mask(x, y, br, rad);
+        }
         // Mindestens 1: Windows lässt Mausklicks durch Fensterstellen mit Alpha 0
         // hindurch. Bei 100 % wäre die ganze Leistenfläche sonst nicht klickbar.
-        let a = if a == 0 { 1 } else { a };
+        let a = a.max(1).max(PILL_ALPHA * m / 255);
         let mut pb = b as u32 * a / 255;
         let mut pg = g as u32 * a / 255;
         let mut pr = r as u32 * a / 255;
-        if let Some((bh, br)) = &behind {
-            if let Some(q) = bh.get(i) {
-                let (x, y) = ((i % wu) as i32, (i / wu) as i32);
-                let rad = ((br.bottom - br.top).min(br.right - br.left) / 2).max(1);
-                let m = round_mask(x, y, br, rad);
-                let ia = (255 - a) * m / 255;
-                pb += (q & 0xff) * ia / 255;
-                pg += ((q >> 8) & 0xff) * ia / 255;
-                pr += ((q >> 16) & 0xff) * ia / 255;
+        if let Some((bh, _)) = &behind {
+            if m > 0 {
+                if let Some(q) = bh.get(i) {
+                    let ia = (255 - a) * m / 255;
+                    pb += (q & 0xff) * ia / 255;
+                    pg += ((q >> 8) & 0xff) * ia / 255;
+                    pr += ((q >> 16) & 0xff) * ia / 255;
+                }
             }
         }
         *p = pb.min(255) | pg.min(255) << 8 | pr.min(255) << 16 | a << 24;

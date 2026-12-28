@@ -3159,38 +3159,71 @@ unsafe fn fit_window(bar: HWND, h: HWND, edge: crate::display::Edge, work: RECT)
     SetWindowPos(h, null_mut(), fixed.left, fixed.top, fixed.right - fixed.left, fixed.bottom - fixed.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
 }
 
-/// Deckt das Vordergrundfenster den ganzen Monitor ab (Spiel, Video, F11)?
-/// Maximierte Fenster zählen nicht – die lassen die Leiste frei.
-unsafe fn foreground_fullscreen(bar: HWND) -> bool {
-    let fg = GetForegroundWindow();
+/// Deckt dieses Fenster als Vollbild den Monitor der Leiste `bar` ab (Spiel,
+/// Video, F11)? Maximierte Fenster zählen nicht – die lassen die Leiste frei.
+unsafe fn window_fullscreen(w: HWND, bar: HWND) -> bool {
     // Maximierte Fenster lassen die Leiste frei – außer rahmenlose (Spiele und
     // Videoplayer maximieren sich ohne Titelleiste über den ganzen Monitor).
-    if fg.is_null() || (IsZoomed(fg) != 0 && !borderless(fg)) || !same_monitor(fg, bar) {
+    if w.is_null() || (IsZoomed(w) != 0 && !borderless(w)) || !same_monitor(w, bar) {
         return false;
     }
     let mut pid = 0u32;
-    GetWindowThreadProcessId(fg, &mut pid);
+    GetWindowThreadProcessId(w, &mut pid);
     if pid == windows_sys::Win32::System::Threading::GetCurrentProcessId() {
         return false;
     }
     // Per ITaskbarList2::MarkFullscreenWindow als Vollbild gemeldet (auch ohne
     // den ganzen Monitor zu bedecken), ggf. über ein Dialogfenster davor.
-    if crate::taskband::marked_fullscreen(fg) || crate::taskband::marked_fullscreen(GetAncestor(fg, GA_ROOTOWNER)) {
+    if crate::taskband::marked_fullscreen(w) || crate::taskband::marked_fullscreen(GetAncestor(w, GA_ROOTOWNER)) {
         return true;
     }
     let mut class = [0u16; 32];
-    let n = GetClassNameW(fg, class.as_mut_ptr(), class.len() as i32) as usize;
+    let n = GetClassNameW(w, class.as_mut_ptr(), class.len() as i32) as usize;
     let class = String::from_utf16_lossy(&class[..n]);
-    if class == "Progman" || class == "WorkerW" {
+    if class == "Progman" || class == "WorkerW" || class == "Shell_TrayWnd" {
         return false;
     }
     let mut mi: MONITORINFO = zeroed();
     mi.cbSize = size_of::<MONITORINFO>() as u32;
-    GetMonitorInfoW(MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST), &mut mi);
+    GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut mi);
     let mut r: RECT = zeroed();
-    GetWindowRect(fg, &mut r);
+    GetWindowRect(w, &mut r);
     let m = mi.rcMonitor;
     r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+}
+
+/// Deckt das Vordergrundfenster den ganzen Monitor ab (Spiel, Video, F11)?
+unsafe fn foreground_fullscreen(bar: HWND) -> bool {
+    window_fullscreen(GetForegroundWindow(), bar)
+}
+
+unsafe extern "system" fn enum_fullscreen(h: HWND, lp: LPARAM) -> BOOL {
+    let d = &mut *(lp as *mut (HWND, bool));
+    if d.1 || IsWindowVisible(h) == 0 {
+        return 1;
+    }
+    // Fenster auf einem anderen virtuellen Desktop überspringen.
+    let mut cloaked: u32 = 0;
+    if DwmGetWindowAttribute(h, DWMWA_CLOAKED as _, &mut cloaked as *mut _ as *mut c_void, 4) == 0 && cloaked != 0 {
+        return 1;
+    }
+    if window_fullscreen(h, d.0) {
+        d.1 = true;
+        return 0;
+    }
+    1
+}
+
+/// Ist auf dem Monitor dieser Leiste ein Vollbildfenster zu sehen? Das gilt
+/// auch, wenn der Fokus auf einem anderen Bildschirm liegt (Video läuft
+/// weiter) – anders als bei Windows bleibt die Leiste dann versteckt.
+unsafe fn fullscreen_on(bar: HWND) -> bool {
+    if foreground_fullscreen(bar) {
+        return true;
+    }
+    let mut d = (bar, false);
+    EnumWindows(Some(enum_fullscreen), &mut d as *mut _ as LPARAM);
+    d.1
 }
 
 /// Eine App hat per MarkFullscreenWindow ihren Vollbild-Zustand gemeldet.
@@ -3206,7 +3239,7 @@ pub unsafe fn schedule_refresh() {
 
 /// Bei Vollbild ausblenden, danach wieder zeigen – wie die Windows-Leiste.
 unsafe fn update_fullscreen(hwnd: HWND) {
-    let now = foreground_fullscreen(hwnd);
+    let now = fullscreen_on(hwnd);
     let changed = with(|s| std::mem::replace(&mut s.fullscreen, now) != now).unwrap_or(false);
     if !changed {
         return;
@@ -4262,12 +4295,12 @@ unsafe fn tick_secondaries() {
     secondaries_fullscreen();
 }
 
-/// Zweitleisten bei Vollbild auf ihrem Monitor aus- bzw. wieder einblenden
-/// (billig: nur das Vordergrundfenster, kein EnumWindows).
+/// Zweitleisten bei Vollbild auf ihrem Monitor aus- bzw. wieder einblenden.
+/// Prüft zuerst das Vordergrundfenster; sonst alle Fenster (Video ohne Fokus).
 unsafe fn secondaries_fullscreen() {
     let mut changed = false;
     for h in secondaries() {
-        let full = foreground_fullscreen(h);
+        let full = fullscreen_on(h);
         let visible = IsWindowVisible(h) != 0;
         if full && visible {
             ShowWindow(h, SW_HIDE);
@@ -4662,10 +4695,10 @@ pub unsafe fn preview_transparency(pct: u8) {
 }
 
 /// Größter Weichzeichner-Radius in Pixeln (bei Unschärfe = 100 %).
-const BLUR_MAX_RADIUS: i32 = 30;
+const BLUR_MAX_RADIUS: i32 = 60;
 
 /// Radius des Weichzeichners für eine Stärke in Prozent (0 = scharf).
-/// 40 % → 12 px, wie der frühere feste Wert.
+/// 40 % → 24 px, 100 % → 60 px.
 fn blur_radius(pct: u8) -> i32 {
     (pct.min(100) as i32 * BLUR_MAX_RADIUS + 50) / 100
 }
@@ -6006,9 +6039,9 @@ mod tests {
     #[test]
     fn blur_radius_mapping() {
         assert_eq!(blur_radius(0), 0);
-        assert_eq!(blur_radius(40), 12);
-        assert_eq!(blur_radius(100), 30);
-        assert_eq!(blur_radius(250), 30);
+        assert_eq!(blur_radius(40), 24);
+        assert_eq!(blur_radius(100), 60);
+        assert_eq!(blur_radius(250), 60);
         assert!(blur_radius(100) > blur_radius(60) && blur_radius(60) > blur_radius(20));
     }
 
