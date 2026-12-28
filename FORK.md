@@ -136,6 +136,14 @@ menu makes the bar see-through:
   fast path and draws into a 32-bit DIB via `util::paint_layered`. Pixels equal to
   `pal().bg` get alpha `TRANSPARENT_ALPHA` (200, ≈78 %); every other pixel gets
   alpha 255. The picture goes to Windows with `UpdateLayeredWindow`.
+- Two traps in `paint_layered`, both fixed: `UpdateLayeredWindow` needs a screen
+  DC (`GetDC(NULL)`), not the paint DC of the window – otherwise it fails and
+  nothing changes. And `COLORREF` is `0x00BBGGRR` while a 32-bit DIB stores
+  `B,G,R,A`, so the background key must be byte-swapped before comparing;
+  otherwise no pixel matches and the bar stays opaque.
+- Check: screen pixels inside the bar (PowerShell `CopyFromScreen`) must change
+  with the wallpaper behind the bar. With an opaque bar they equal `pal().bg`
+  exactly.
 - Hover fills, icons and text are not `pal().bg`, so they stay opaque. Antialiased
   text edges are opaque too.
 - **No blur.** DWM acrylic/blur behind needs either a Direct2D/DirectComposition
@@ -143,10 +151,10 @@ menu makes the bar see-through:
   leave stale opaque pixels when a highlight disappears). That is a separate
   rewrite of the bar renderer; do not fake it with `SetWindowCompositionAttribute`
   on a layered window, it has no effect.
-- Measured idle on this PC (two displays, 60 s each, `theme=oled`, glow off, no
-  seconds): off 1.30 ms CPU/s, private 8.4 MB, working set 38.6 MB; on 0.78 ms
-  CPU/s, private 8.5 MB, working set 39.3 MB. The CPU difference is inside the
-  15.6 ms Windows CPU clock step, so treat it as equal.
+- Measured idle on this PC (two displays, 60 s each, `theme=midnight`, glow
+  off, no seconds): off 0.78 ms CPU/s, private 8.9 MB, working set 41.7 MB; on
+  0.78 ms CPU/s, private 9.0 MB, working set 42.5 MB. Equal CPU; about +0.1 MB
+  private memory and +0.8 MB working set.
 
 ### 9. Small additions
 

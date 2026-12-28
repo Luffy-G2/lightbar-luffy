@@ -497,16 +497,20 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, f: impl FnOnce
     let old = SelectObject(dc, dib);
     f(dc, w, h);
     // Grundfarbe durchsichtig machen, Rest deckend; vormultipliziertes BGRA.
+    // Achtung: COLORREF ist 0x00BBGGRR, ein 32-Bit-DIB liegt als B,G,R,A im
+    // Speicher – die Grundfarbe muss also für den Vergleich getauscht werden.
     let buf = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
-    let k = key & 0x00ff_ffff;
+    let swap = |c: COLORREF| -> u32 { ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff) };
+    let k = swap(key);
     let a = alpha as u32;
     for p in buf.iter_mut() {
         let c = *p & 0x00ff_ffff;
         if c == k {
-            let r = (c & 0xff) * a / 255;
+            // bg, g, r jeweils vormultiplizieren (Reihenfolge egal: gleicher Faktor).
+            let b = (c & 0xff) * a / 255;
             let g = ((c >> 8) & 0xff) * a / 255;
-            let b = ((c >> 16) & 0xff) * a / 255;
-            *p = r | g << 8 | b << 16 | a << 24;
+            let r = ((c >> 16) & 0xff) * a / 255;
+            *p = b | g << 8 | r << 16 | a << 24;
         } else {
             *p = c | 0xff00_0000;
         }
@@ -517,7 +521,21 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, f: impl FnOnce
     let size = SIZE { cx: w, cy: h };
     let src = POINT { x: 0, y: 0 };
     let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
-    UpdateLayeredWindow(hwnd, hdc, &pos, &size, dc, &src, 0, &blend, ULW_ALPHA);
+    // `hdcDst` muss ein Bildschirm-DC sein (oder NULL), nicht der Mal-DC des
+    // Fensters – sonst schlägt UpdateLayeredWindow fehl und nichts wird gezeigt.
+    let screen = GetDC(null_mut());
+    if screen.is_null() {
+        SelectObject(dc, old);
+        DeleteObject(dib);
+        DeleteDC(dc);
+        EndPaint(hwnd, &ps);
+        return;
+    }
+    let ok = UpdateLayeredWindow(hwnd, screen, &pos, &size, dc, &src, 0, &blend, ULW_ALPHA);
+    ReleaseDC(null_mut(), screen);
+    if ok == 0 {
+        crate::util::log(&format!("UpdateLayeredWindow fehlgeschlagen (Fehler {})", GetLastError()));
+    }
     SelectObject(dc, old);
     DeleteObject(dib);
     DeleteDC(dc);
