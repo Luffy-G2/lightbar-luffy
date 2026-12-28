@@ -163,9 +163,12 @@ key `transparent=1` is read as 22 %.
   set, so it does not catch itself. `box_blur` (two passes, dividing by the
   real window size so thin edges do not darken) softens it. The radius comes
   from the setting `blur=` (0–100, default 40): `blur_radius(40) = 24`,
-  `blur_radius(100) = 60`, `0` skips the blur. Inside the pill the alpha is
-  raised to at least `PILL_ALPHA` (72, ≈ 28 % background) so the blur stays
-  visible at 100 % transparency. The **Transparent bar** submenu
+  `blur_radius(100) = 60`, `0` skips the blur. Inside the pill the blurred
+  picture is baked in and the pixel becomes opaque (`a_out = m + a*(255-m)/255`),
+  then a veil of `DOCK_ALPHA` (160, ≈ 63 % of the theme background) covers it.
+  So the dock is always darker and more solid than the bar, at any transparency
+  (earlier versions left the pixel translucent while also mixing in the blur,
+  which let the sharp desktop show through twice and made the dock look lighter). The **Transparent bar** submenu
   has `Item::Slider(ID_BLUR, …, s.blur, 100)`; its live callback is
   `preview_blur`, which sets `PREVIEW_BLUR` (255 = off) and repaints; the paint
   uses the preview value while dragging. On release the value is saved and

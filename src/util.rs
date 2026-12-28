@@ -694,9 +694,11 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, b
         _ => None,
     };
     let wu = w as usize;
-    // Milchglas-Schleier im Pillenbereich: damit bleibt die Unschärfe auch bei
-    // 100 % Durchsichtigkeit deutlich sichtbar (mindestens ~28 % Grundfarbe).
-    const PILL_ALPHA: u32 = 72;
+    // Schleier über der Symbol-Pille ("Dock"): etwa 63 % Grundfarbe.
+    // Dadurch ist die Pille immer deutlich dunkler als die übrige Leiste –
+    // auch bei 100 % Transparenz – und bleibt eine dunkle Milchglas-Fläche,
+    // in der die Unschärfe weiterhin sichtbar ist.
+    const DOCK_ALPHA: u32 = 160;
     for (i, p) in buf.iter_mut().enumerate() {
         let c = *p & 0x00ff_ffff;
         let b = (c & 0xff) as i32;
@@ -719,21 +721,35 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, b
         }
         // Mindestens 1: Windows lässt Mausklicks durch Fensterstellen mit Alpha 0
         // hindurch. Bei 100 % wäre die ganze Leistenfläche sonst nicht klickbar.
-        let a = a.max(1).max(PILL_ALPHA * m / 255);
+        let a = a.max(1);
         let mut pb = b as u32 * a / 255;
         let mut pg = g as u32 * a / 255;
         let mut pr = r as u32 * a / 255;
+        let mut a_out = a;
         if let Some((bh, _)) = &behind {
             if m > 0 {
                 if let Some(q) = bh.get(i) {
+                    // Weichgezeichneten Hintergrund einbacken: Das Pixel wird dort
+                    // deckend (Alpha 255), sonst würde der scharfe Desktop noch
+                    // einmal dahinter gemischt.
                     let ia = (255 - a) * m / 255;
                     pb += (q & 0xff) * ia / 255;
                     pg += ((q >> 8) & 0xff) * ia / 255;
                     pr += ((q >> 16) & 0xff) * ia / 255;
+                    a_out = m + a * (255 - m) / 255;
                 }
             }
         }
-        *p = pb.min(255) | pg.min(255) << 8 | pr.min(255) << 16 | a << 24;
+        // Dock-Schleier: Grundfarbe mit DOCK_ALPHA über das bisherige Bild.
+        if m > 0 {
+            let d = DOCK_ALPHA * m / 255;
+            let keep = 255 - d;
+            pb = pb * keep / 255 + (b0 as u32) * d / 255;
+            pg = pg * keep / 255 + (g0 as u32) * d / 255;
+            pr = pr * keep / 255 + (r0 as u32) * d / 255;
+            a_out = d + keep * a_out / 255;
+        }
+        *p = pb.min(255) | pg.min(255) << 8 | pr.min(255) << 16 | a_out.min(255) << 24;
     }
     let mut wr: RECT = zeroed();
     GetWindowRect(hwnd, &mut wr);
