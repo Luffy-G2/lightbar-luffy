@@ -200,11 +200,11 @@ key `transparent=1` is read as 22 %.
   still clamps to the bar as a safety net. The pill radius is half its height. If `blur_rects` is empty, no picture is
   taken at all. The picture is cached
   per window/rectangle/radius and not live: it is taken again only when that key
-  changes or `util::invalidate_behind()` is called; the bar calls that on every
+  changes or `glass::invalidate_behind()` is called; the bar calls that on every
   `WM_SETTINGCHANGE` (new wallpaper, look changes). Caching also stops a repaint
   loop, because toggling the capture exclusion triggers a repaint (measured
   257 ms CPU/s without any cache, 0.78 ms/s with the permanent cache). First
-  picture logs `Blur-Aufnahme: Ausschluss=…` and `Blur: Kanten vorher … nachher …`.
+  picture logs `Blur-Aufnahme: Ausschluss=…, Fehler=…`.
 - Two traps in `paint_layered`, both fixed: `UpdateLayeredWindow` needs a screen
   DC (`GetDC(NULL)`), not the paint DC of the window – otherwise it fails and
   nothing changes. And `COLORREF` is `0x00BBGGRR` while a 32-bit DIB stores
