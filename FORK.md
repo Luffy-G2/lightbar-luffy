@@ -240,6 +240,11 @@ key `transparent=1` is read as 22 %.
 | `src/menus.rs` | New custom menu window, submenus, placement, hibernate, tests |
 | `src/start.rs` | Tabs, recent apps, recent files, layout reserve, `WM_ACTIVATE` guard |
 | `src/bar.rs` | Uses `menus::popup`; clears animation state on bar handover |
+| `src/bar/apps.rs` | Pins, window list/groups, launch and click actions (split out of `bar.rs`) |
+| `src/bar/layout.rs` | Horizontal/vertical layout and dock rectangles (split out of `bar.rs`) |
+| `src/bar/menu.rs` | Taskbar, app, status, input, audio and clock menus (split out of `bar.rs`) |
+| `src/bar/monitors.rs` | Monitors, docking, work area, auto-hide (split out of `bar.rs`) |
+| `src/bar/paint.rs` | GDI drawing, glass/dock preview sliders and `paint` (split out of `bar.rs`) |
 | `src/destlist.rs` | `recent_paths`, `filetime_to_system`, `is_file_path` |
 | `src/main.rs` | `--menu-test` branch |
 | `Cargo.toml` | `Win32_UI_Controls` feature |
@@ -257,7 +262,7 @@ target\release\lightbar.exe --install
 `--install` copies the exe to `%LOCALAPPDATA%\Programs\Lightbar`, creates the task
 "Lightbar", closes a running instance and starts the new one.
 
-At the time of writing: 194 tests pass, 4 ignored.
+At the time of writing: 195 tests pass, 4 ignored.
 
 ## How this fork was checked
 
