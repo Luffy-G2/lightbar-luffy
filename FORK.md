@@ -148,7 +148,10 @@ key `transparent=1` is read as 22 %.
 - Alpha is no longer only for exact `pal().bg`: `paint_layered` measures the
   channel distance to the background. Distance ≤ 60 (base, field, border, hover,
   active tiles) gets `alpha + distance`, up to 110 it ramps to 255, above that
-  (text, icons) it is 255. So tiles behind icons are see-through too.
+  (text, icons) it is 255. So tiles behind icons are see-through too. A zero
+  alpha is raised to 1: Windows passes mouse clicks through layered-window
+  pixels with alpha 0, so at 100 % the whole empty bar area would ignore the
+  right-click (no menu) and other clicks. Alpha 1 looks the same.
 - Blur behind the bar (no Direct2D): `behind_for` takes one screen picture of
   the bar rectangle with `BitBlt` while the bar window has `WDA_EXCLUDEFROMCAPTURE`
   set, so it does not catch itself. `box_blur` (radius 12, two passes) softens it,

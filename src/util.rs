@@ -689,6 +689,9 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, blur: bool, f:
             let t = (dist - SURF) as u32;
             ((base + SURF as u32) * (SOLID as u32 - SURF as u32 - t) + 255 * t) / (SOLID as u32 - SURF as u32)
         };
+        // Mindestens 1: Windows lässt Mausklicks durch Fensterstellen mit Alpha 0
+        // hindurch. Bei 100 % wäre die ganze Leistenfläche sonst nicht klickbar.
+        let a = if a == 0 { 1 } else { a };
         let mut pb = b as u32 * a / 255;
         let mut pg = g as u32 * a / 255;
         let mut pr = r as u32 * a / 255;
