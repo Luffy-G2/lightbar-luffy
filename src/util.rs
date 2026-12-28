@@ -460,11 +460,166 @@ pub unsafe fn paint_buffered(hwnd: HWND, f: impl FnOnce(HDC, i32, i32)) {
     EndPaint(hwnd, &ps);
 }
 
+/// Kasten-Weichzeichner (laufende Summen), auf einem BGRA-Puffer `w`×`h`.
+/// Zweimal angewandt ergibt das einen weichen Gauß-ähnlichen Verlauf.
+fn box_blur(buf: &mut [u32], w: i32, h: i32, radius: i32) {
+    let (w, h) = (w as usize, h as usize);
+    if radius < 1 || w == 0 || h == 0 || buf.len() < w * h {
+        return;
+    }
+    let r = radius as usize;
+    let mut tmp = vec![0u32; w * h];
+    // Waagerecht: buf → tmp
+    for y in 0..h {
+        let row = y * w;
+        for ch in 0..3u32 {
+            let sh = ch * 8;
+            let mut sum: u32 = 0;
+            for x in 0..=r.min(w - 1) {
+                sum += (buf[row + x] >> sh) & 0xff;
+            }
+            for x in 0..w {
+                let n = (2 * r + 1) as u32;
+                let v = sum / n;
+                tmp[row + x] = (tmp[row + x] & !(0xff << sh)) | (v << sh);
+                if x + r + 1 < w {
+                    sum += (buf[row + x + r + 1] >> sh) & 0xff;
+                }
+                if x >= r {
+                    sum -= (buf[row + x - r] >> sh) & 0xff;
+                }
+            }
+        }
+    }
+    // Senkrecht: tmp → buf
+    let n = (2 * r + 1) as u32;
+    for x in 0..w {
+        for ch in 0..3u32 {
+            let sh = ch * 8;
+            let mut sum: u32 = 0;
+            for y in 0..=r.min(h - 1) {
+                sum += (tmp[y * w + x] >> sh) & 0xff;
+            }
+            for y in 0..h {
+                let v = sum / n;
+                buf[y * w + x] = (buf[y * w + x] & !(0xff << sh)) | (v << sh);
+                if y + r + 1 < h {
+                    sum += (tmp[(y + r + 1) * w + x] >> sh) & 0xff;
+                }
+                if y >= r {
+                    sum -= (tmp[(y - r) * w + x] >> sh) & 0xff;
+                }
+            }
+        }
+    }
+}
+
+/// Zwischenspeicher für den weichgezeichneten Hintergrund: Schlüssel
+/// (Fenster, Größe, Position), Zeitpunkt der Aufnahme und die Pixel.
+struct BehindCache {
+    key: (isize, i32, i32, i32, i32),
+    at: std::time::Instant,
+    px: std::sync::Arc<Vec<u32>>,
+}
+
+/// Hintergrund für das Fenster `hwnd` (Größe `w`×`h`). Die Aufnahme wird für
+/// kurze Zeit zwischengespeichert: das Umschalten von `WDA_EXCLUDEFROMCAPTURE`
+/// löst ein Neuzeichnen aus, und ohne Speicher würde sich das endlos wiederholen.
+unsafe fn behind_for(hwnd: HWND, w: i32, h: i32) -> Option<std::sync::Arc<Vec<u32>>> {
+    let mut wr: RECT = zeroed();
+    GetWindowRect(hwnd, &mut wr);
+    let key = (hwnd as isize, w, h, wr.left, wr.top);
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<BehindCache>>> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    {
+        if let Ok(g) = cache.lock() {
+            if let Some(c) = g.as_ref() {
+                if c.key == key && c.at.elapsed() < std::time::Duration::from_millis(1000) {
+                    return Some(c.px.clone());
+                }
+            }
+        }
+    }
+    let px = capture_blurred(hwnd, w, h, wr.left, wr.top)?;
+    let arc = std::sync::Arc::new(px);
+    if let Ok(mut g) = cache.lock() {
+        *g = Some(BehindCache { key, at: std::time::Instant::now(), px: arc.clone() });
+    }
+    Some(arc)
+}
+
+/// Bildschirm hinter dem Fenster aufnehmen und weichzeichnen (BGRA, `w`×`h`).
+/// Das eigene Fenster wird für die Aufnahme kurz ausgeschlossen
+/// (`WDA_EXCLUDEFROMCAPTURE`), damit es sich nicht selbst aufnimmt.
+unsafe fn capture_blurred(hwnd: HWND, w: i32, h: i32, left: i32, top: i32) -> Option<Vec<u32>> {
+    let aff = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+    windows_sys::Win32::Graphics::Dwm::DwmFlush();
+    static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    let first = FIRST.swap(false, std::sync::atomic::Ordering::Relaxed);
+    if first {
+        crate::util::log(&format!("Blur-Aufnahme: Ausschluss={aff}, Fehler={}", GetLastError()));
+    }
+    let screen = GetDC(null_mut());
+    let dc = CreateCompatibleDC(screen);
+    let mut info: BITMAPINFO = zeroed();
+    info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+    info.bmiHeader.biWidth = w;
+    info.bmiHeader.biHeight = -h;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB as u32;
+    let mut bits: *mut std::ffi::c_void = null_mut();
+    let dib = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+    let mut ok = 0;
+    let mut v: Vec<u32> = Vec::new();
+    if !dc.is_null() && !dib.is_null() && !bits.is_null() {
+        let old = SelectObject(dc, dib);
+        ok = BitBlt(dc, 0, 0, w, h, screen, left, top, SRCCOPY);
+        SelectObject(dc, old);
+        if ok != 0 {
+            // Die Bits gehören zur DIB: kopieren, solange sie noch existiert.
+            v = std::slice::from_raw_parts(bits as *const u32, (w * h) as usize).to_vec();
+        }
+    }
+    if !dib.is_null() {
+        DeleteObject(dib);
+    }
+    if !dc.is_null() {
+        DeleteDC(dc);
+    }
+    ReleaseDC(null_mut(), screen);
+    SetWindowDisplayAffinity(hwnd, WDA_NONE);
+    if ok == 0 {
+        return None;
+    }
+    if first {
+        let e = |buf: &[u32]| -> i64 {
+            let mut s = 0i64;
+            for y in (0..h).step_by(4) {
+                for x in (0..w - 2).step_by(4) {
+                    let a = buf[(y * w + x) as usize] as i64;
+                    let b = buf[(y * w + x + 2) as usize] as i64;
+                    s += ((a & 0xff) - (b & 0xff)).abs() + (((a >> 8) & 0xff) - ((b >> 8) & 0xff)).abs();
+                }
+            }
+            s
+        };
+        let before = e(&v);
+        box_blur(&mut v, w, h, 12);
+        box_blur(&mut v, w, h, 12);
+        crate::util::log(&format!("Blur: Kanten vorher {before}, nachher {}", e(&v)));
+        return Some(v);
+    }
+    box_blur(&mut v, w, h, 12);
+    box_blur(&mut v, w, h, 12);
+    Some(v)
+}
+
 /// Wie `paint_buffered`, aber für ein geschichtetes Fenster (`WS_EX_LAYERED`)
-/// mit Pro-Pixel-Alpha: Pixel in der Grundfarbe `key` bekommen Alpha `alpha`
-/// (0 = ganz durchsichtig, 255 = deckend), alles andere bleibt deckend.
-/// Nötig für die durchsichtige Leiste (UpdateLayeredWindow).
-pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, f: impl FnOnce(HDC, i32, i32)) {
+/// mit Pro-Pixel-Alpha: die Grundfläche `key` wird um `alpha` durchsichtig
+/// (0 = ganz durchsichtig, 255 = deckend). Mit `blur` wird der Bildschirm
+/// dahinter aufgenommen und weichgezeichnet; durchsichtige Stellen zeigen ihn.
+pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, blur: bool, f: impl FnOnce(HDC, i32, i32)) {
     let mut ps: PAINTSTRUCT = zeroed();
     let hdc = BeginPaint(hwnd, &mut ps);
     let mut rc: RECT = zeroed();
@@ -509,7 +664,9 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, f: impl FnOnce
     // Bis hierher gilt jedes Pixel als Fläche, ab `SOLID` als Text/Symbol.
     const SURF: i32 = 60;
     const SOLID: i32 = 110;
-    for p in buf.iter_mut() {
+    // Weichgezeichneter Bildschirm hinter der Leiste (nur wenn durchsichtig).
+    let behind = if blur && alpha < 255 { behind_for(hwnd, w, h) } else { None };
+    for (i, p) in buf.iter_mut().enumerate() {
         let c = *p & 0x00ff_ffff;
         let b = (c & 0xff) as i32;
         let g = ((c >> 8) & 0xff) as i32;
@@ -523,10 +680,18 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, f: impl FnOnce
             let t = (dist - SURF) as u32;
             ((base + SURF as u32) * (SOLID as u32 - SURF as u32 - t) + 255 * t) / (SOLID as u32 - SURF as u32)
         };
-        let pb = b as u32 * a / 255;
-        let pg = g as u32 * a / 255;
-        let pr = r as u32 * a / 255;
-        *p = pb | pg << 8 | pr << 16 | a << 24;
+        let mut pb = b as u32 * a / 255;
+        let mut pg = g as u32 * a / 255;
+        let mut pr = r as u32 * a / 255;
+        if let Some(bh) = &behind {
+            if let Some(q) = bh.get(i) {
+                let ia = 255 - a;
+                pb += (q & 0xff) * ia / 255;
+                pg += ((q >> 8) & 0xff) * ia / 255;
+                pr += ((q >> 16) & 0xff) * ia / 255;
+            }
+        }
+        *p = pb.min(255) | pg.min(255) << 8 | pr.min(255) << 16 | a << 24;
     }
     let mut wr: RECT = zeroed();
     GetWindowRect(hwnd, &mut wr);

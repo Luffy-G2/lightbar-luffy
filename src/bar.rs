@@ -1838,7 +1838,7 @@ unsafe fn bar_menu(hwnd: HWND) {
             ),
             Item::Sub(
                 t!("Durchsichtige Leiste", "Transparent bar"),
-                vec![Item::Slider(ID_TRANSPARENCY, t!("Durchsichtigkeit", "Transparency"), s.transparency, 80)],
+                vec![Item::Slider(ID_TRANSPARENCY, t!("Durchsichtigkeit", "Transparency"), s.transparency, 100)],
             ),
             Item::Check(23, t!("Suche anzeigen", "Show search"), s.taskbar_search && crate::display::search_mode() > 0),
             Item::Check(24, t!("Aufgabenansicht anzeigen", "Show Task view"), crate::display::task_view_button()),
@@ -1876,7 +1876,7 @@ unsafe fn bar_menu(hwnd: HWND) {
                 _ => s.transparency,
             };
             crate::settings::update(|st| st.transparency = pct);
-            PREVIEW_ALPHA.store(0, Ordering::Relaxed);
+            PREVIEW_ALPHA.store(255, Ordering::Relaxed);
             apply_style(false);
         }
         n if (ID_THEME..ID_THEME + crate::theme::Theme::ALL.len()).contains(&n) => {
@@ -4625,19 +4625,20 @@ struct PaintGroup {
 }
 
 /// Deckkraft der Grundfläche (0–255) für eine Durchsichtigkeit in Prozent
-/// (0 = aus, also deckend). 22 % → 199 (≈ 78 % deckend), 80 % → 51.
+/// (0 = aus, also deckend; 100 = ganz durchsichtig, nur noch der weichgezeichnete
+/// Hintergrund und die Symbole sind zu sehen).
 fn transparent_alpha(pct: u8) -> u8 {
-    let p = (pct as u32).min(80);
+    let p = (pct as u32).min(100);
     (255 - 255 * p / 100) as u8
 }
 
-/// Vorschau-Deckkraft während des Ziehens am Regler; 0 = keine Vorschau.
-static PREVIEW_ALPHA: AtomicU8 = AtomicU8::new(0);
+/// Vorschau-Deckkraft während des Ziehens am Regler; 255 = keine Vorschau
+/// (ein gültiger Wert 0 heißt: ganz durchsichtig).
+static PREVIEW_ALPHA: AtomicU8 = AtomicU8::new(255);
 
 /// Regler gezogen: Leiste sofort passend durchsichtig zeichnen.
 pub unsafe fn preview_transparency(pct: u8) {
-    let a = transparent_alpha(pct.min(80));
-    PREVIEW_ALPHA.store(if a >= 255 { 0 } else { a.max(1) }, Ordering::Relaxed);
+    PREVIEW_ALPHA.store(transparent_alpha(pct.min(100)), Ordering::Relaxed);
     set_layered(pct > 0);
     for b in all_bars() {
         InvalidateRect(b, null(), 0);
@@ -4940,10 +4941,10 @@ unsafe fn paint(hwnd: HWND) {
     };
     if layered {
         // Durchsichtige Leiste: Grundfläche und Flächen teils durchsichtig,
-        // Symbole und Text deckend.
+        // Symbole und Text deckend; dahinter der weichgezeichnete Bildschirm.
         let preview = PREVIEW_ALPHA.load(Ordering::Relaxed);
-        let alpha = if preview != 0 { preview } else { transparent_alpha(settings.transparency) };
-        paint_layered(hwnd, pal().bg, alpha, body);
+        let alpha = if preview != 255 { preview } else { transparent_alpha(settings.transparency) };
+        paint_layered(hwnd, pal().bg, alpha, true, body);
     } else {
         paint_buffered(hwnd, body);
     }

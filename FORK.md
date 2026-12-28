@@ -126,7 +126,7 @@ palette (IDs `ID_THEME + index`), so the file need not be edited by hand.
 
 ### 8. Transparent bar with slider (`src/bar.rs`, `src/util.rs`, `src/menus.rs`)
 
-`transparency=<percent>` (0–80) in `settings.txt`, or the **Transparent bar**
+`transparency=<percent>` (0–100) in `settings.txt`, or the **Transparent bar**
 submenu with its slider in the taskbar menu, makes the bar see-through. The old
 key `transparent=1` is read as 22 %.
 
@@ -149,6 +149,15 @@ key `transparent=1` is read as 22 %.
   channel distance to the background. Distance ≤ 60 (base, field, border, hover,
   active tiles) gets `alpha + distance`, up to 110 it ramps to 255, above that
   (text, icons) it is 255. So tiles behind icons are see-through too.
+- Blur behind the bar (no Direct2D): `behind_for` takes a screen picture of the
+  bar rectangle with `BitBlt` while the bar window has `WDA_EXCLUDEFROMCAPTURE`
+  set, so it does not catch itself. `box_blur` (radius 12, two passes) softens it,
+  and the pixel loop adds `behind * (1 - alpha)` to the premultiplied colour. At
+  100 % (`alpha` 0) only the blurred picture and opaque pixels remain. The
+  picture is cached for 1 s per window/rectangle: toggling the capture exclusion
+  triggers a repaint, so without the cache the bar would repaint in a loop
+  (measured 257 ms CPU/s before the cache, 2.3 ms/s after). First picture logs
+  `Blur-Aufnahme: Ausschluss=…` and `Blur: Kanten vorher … nachher …`.
 - Two traps in `paint_layered`, both fixed: `UpdateLayeredWindow` needs a screen
   DC (`GetDC(NULL)`), not the paint DC of the window – otherwise it fails and
   nothing changes. And `COLORREF` is `0x00BBGGRR` while a 32-bit DIB stores

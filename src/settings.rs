@@ -200,8 +200,9 @@ pub struct Settings {
     pub clock_bold: bool,
     /// Farbsatz für Leiste, Startseite und Menüs (siehe `theme.rs`).
     pub theme: crate::theme::Theme,
-    /// Durchsichtigkeit der Leiste in Prozent (0 = aus, 1–80). Die Grundfläche
-    /// wird um diesen Anteil durchsichtig, Symbole und Text bleiben deckend.
+    /// Durchsichtigkeit der Leiste in Prozent (0 = aus, 1–100). Die Grundfläche
+    /// wird um diesen Anteil durchsichtig, Symbole und Text bleiben deckend;
+    /// der Bildschirm dahinter erscheint weichgezeichnet.
     pub transparency: u8,
 }
 
@@ -278,7 +279,7 @@ fn parse(text: &str) -> (Settings, Vec<String>) {
             "bar_font" => s.bar_font = BarFont::parse(v).unwrap_or(s.bar_font),
             "clock_bold" => s.clock_bold = on,
             "theme" => s.theme = crate::theme::Theme::parse(v).unwrap_or(s.theme),
-            "transparency" => s.transparency = v.parse::<i32>().unwrap_or(0).clamp(0, 80) as u8,
+            "transparency" => s.transparency = v.parse::<i32>().unwrap_or(0).clamp(0, 100) as u8,
             // Alte Ja/Nein-Einstellung (erste Fassung): an = 22 % durchsichtig.
             "transparent" if on => s.transparency = s.transparency.max(22),
             _ => {
@@ -527,7 +528,7 @@ mod tests {
         assert_eq!(old.transparency, 22);
         assert!(extra.is_empty());
         assert!(!serialize(&old, &extra).contains("transparent="));
-        assert_eq!(parse("transparency=500\n").0.transparency, 80);
+        assert_eq!(parse("transparency=500\n").0.transparency, 100);
         assert_eq!(parse("transparency=-3\n").0.transparency, 0);
     }
 
