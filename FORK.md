@@ -190,9 +190,14 @@ key `transparent=1` is read as 22 %.
   shows through sharp. `bar::dock_rects(&l, dpi, bar_w)` builds two pills:
   `icon_cluster(&l)` (Start, search, Task view, `more`, `tasks`, min 260 px) and
   `system_cluster(&l)` (tray, chevron, kbd, status, clock, min 220 px).
-  `grow_pill` adds 20 logical px left/right and 5 px top/bottom, and widens
-  around the centre to the minimum width; `dock_rects` clamps to the bar.
-  The pill radius is half its height. If `blur_rects` is empty, no picture is
+  `grow_pill` adds `dock_len` logical px (0-80, default 20) left/right and 5 px
+  top/bottom, and widens around the centre to the minimum width. To give the
+  system pill room, `LayoutInput::dock` (`dock_pad_logical`: preview or setting
+  length, 0 when transparency is 0) moves the clock and the system block inward
+  by the dock pad; the pill then has equal padding and ends 8 px before the
+  edge on both monitors and on vertical bars (test
+  `system_dock_pad_moves_clock_in_and_keeps_pill_symmetric`). `dock_rects`
+  still clamps to the bar as a safety net. The pill radius is half its height. If `blur_rects` is empty, no picture is
   taken at all. The picture is cached
   per window/rectangle/radius and not live: it is taken again only when that key
   changes or `util::invalidate_behind()` is called; the bar calls that on every
