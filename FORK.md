@@ -1,4 +1,4 @@
-# Lightbar-omar — fork notes
+# Lightbar-luufy — fork notes
 
 This repository is a fork of [SauerExe/lightbar](https://github.com/SauerExe/lightbar).
 It adds custom app tabs, recent apps and recent files to the Start page, and gives the

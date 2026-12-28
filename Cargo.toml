@@ -4,7 +4,7 @@ version = "0.2.19"
 edition = "2021"
 description = "Lightweight Windows 11 taskbar and Start menu replacement in Rust (Win32 + GDI)"
 license = "MIT"
-repository = "https://github.com/Luffy-G2/lightbar-omar"
+repository = "https://github.com/Luffy-G2/lightbar-luufy"
 
 [dependencies]
 serde_json = "1"
