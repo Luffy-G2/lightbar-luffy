@@ -165,9 +165,11 @@ key `transparent=1` is read as 22 %.
   from the setting `blur=` (0–100, default 40): `blur_radius(40) = 24`,
   `blur_radius(100) = 60`, `0` skips the blur. Inside the pill the blurred
   picture is baked in and the pixel becomes opaque (`a_out = m + a*(255-m)/255`),
-  then a veil covers the background only: `d = DOCK_ALPHA * m/255 * (255-a)/255`
-  with `DOCK_ALPHA` 160 (≈ 63 % of the theme background). Pixels with `a = 255`
-  (icons, text) get no veil and stay at full brightness.
+  then a veil covers the background only: `d = dock * m/255 * (255-a)/255`.
+  `dock` (0..255) is computed from the bar opacity by `bar::dock_alpha(alpha)`:
+  55 % + 20 % × transparency, i.e. 140 at 0 %, 158 at 39 %, 188 at 100 % (test
+  `dock_alpha_grows_with_transparency`). More transparency → darker dock.
+  Pixels with `a = 255` (icons, text) get no veil and stay at full brightness.
   So the dock is always darker and more solid than the bar, at any transparency
   (earlier versions left the pixel translucent while also mixing in the blur,
   which let the sharp desktop show through twice and made the dock look lighter). The **Transparent bar** submenu
@@ -180,7 +182,8 @@ key `transparent=1` is read as 22 %.
   blurred picture inside `blur_rect`, a pill with a soft edge (`round_mask`);
   outside, the classic premultiplied pixel stays, so the desktop shows through
   sharp. `bar::icon_cluster(&l)` gives the rectangle of Start, search, Task view,
-  `more` and `tasks`, padded by 5 logical px; the pill radius is half its height.
+  `more` and `tasks`, padded by 14 logical px left/right and 5 px top/bottom; the
+  pill radius is half its height.
   If `blur_rect` is `None`, no picture is taken at all. The picture is cached
   per window/rectangle/radius and not live: it is taken again only when that key
   changes or `util::invalidate_behind()` is called; the bar calls that on every

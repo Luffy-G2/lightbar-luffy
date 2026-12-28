@@ -4706,6 +4706,14 @@ fn blur_radius(pct: u8) -> i32 {
 /// Vorschau der Unschärfe während des Ziehens; 255 = keine Vorschau.
 static PREVIEW_BLUR: AtomicU8 = AtomicU8::new(255);
 
+/// Dunkelheit der Dock-Pille (0..255) aus der Deckkraft der Leiste (0..255):
+/// feste Regel 55 % + 20 % × Transparenz. Bei 39 % Transparenz sind das 62 %
+/// (wie bisher ≈ 63 %), bei 100 % sind es 75 %; mehr Transparenz → dunklere Pille.
+fn dock_alpha(alpha: u8) -> u8 {
+    let up = 255 - alpha as u32; // 0 = deckend, 255 = ganz durchsichtig
+    (255 * (55 + 20 * up / 255) / 100).min(255) as u8
+}
+
 /// Regler gezogen: Unschärfe sofort umstellen und Leisten neu zeichnen.
 pub unsafe fn preview_blur(pct: u8) {
     // Der Radius steckt im Schlüssel des Zwischenspeichers: neuer Radius →
@@ -5017,12 +5025,13 @@ unsafe fn paint(hwnd: HWND) {
         let preview = PREVIEW_ALPHA.load(Ordering::Relaxed);
         let alpha = if preview != 255 { preview } else { transparent_alpha(settings.transparency) };
         let blur_rect = icon_cluster(&l).map(|c| {
-            let p = px(dpi, 5);
-            RECT { left: c.left - p, top: c.top - p, right: c.right + p, bottom: c.bottom + p }
+            // Waagerecht etwas länger als die Symbole selbst, senkrecht knapp.
+            let (px_, py) = (px(dpi, 14), px(dpi, 5));
+            RECT { left: c.left - px_, top: c.top - py, right: c.right + px_, bottom: c.bottom + py }
         });
         let pb = PREVIEW_BLUR.load(Ordering::Relaxed);
         let radius = blur_radius(if pb != 255 { pb } else { settings.blur });
-        paint_layered(hwnd, pal().bg, alpha, radius, blur_rect, body);
+        paint_layered(hwnd, pal().bg, alpha, radius, blur_rect, dock_alpha(alpha), body);
     } else {
         paint_buffered(hwnd, body);
     }
@@ -6035,6 +6044,14 @@ mod tests {
 
     const TERMINAL_OLD: &str = r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.21.2361.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe";
     const TERMINAL_NEW: &str = r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.22.10352.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe";
+
+    #[test]
+    fn dock_alpha_grows_with_transparency() {
+        assert_eq!(dock_alpha(255), 140);
+        assert_eq!(dock_alpha(156), 158);
+        assert_eq!(dock_alpha(1), 188);
+        assert!(dock_alpha(1) > dock_alpha(156) && dock_alpha(156) > dock_alpha(255));
+    }
 
     #[test]
     fn blur_radius_mapping() {

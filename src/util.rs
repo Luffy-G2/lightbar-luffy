@@ -642,7 +642,7 @@ fn round_mask(x: i32, y: i32, r: &RECT, rad: i32) -> u32 {
 /// (0 = ganz durchsichtig, 255 = deckend). Nur im Rechteck `blur_rect` (Pille,
 /// Kundenkoordinaten) wird der Bildschirm dahinter aufgenommen und
 /// weichgezeichnet; außerhalb sieht man den Desktop scharf durch.
-pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, blur_rect: Option<RECT>, f: impl FnOnce(HDC, i32, i32)) {
+pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, blur_rect: Option<RECT>, dock: u8, f: impl FnOnce(HDC, i32, i32)) {
     let mut ps: PAINTSTRUCT = zeroed();
     let hdc = BeginPaint(hwnd, &mut ps);
     let mut rc: RECT = zeroed();
@@ -694,11 +694,9 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, b
         _ => None,
     };
     let wu = w as usize;
-    // Schleier über der Symbol-Pille ("Dock"): etwa 63 % Grundfarbe.
-    // Dadurch ist die Pille immer deutlich dunkler als die übrige Leiste –
-    // auch bei 100 % Transparenz – und bleibt eine dunkle Milchglas-Fläche,
-    // in der die Unschärfe weiterhin sichtbar ist.
-    const DOCK_ALPHA: u32 = 160;
+    // Schleier über der Symbol-Pille ("Dock") in 0..255; der Wert kommt aus der
+    // Transparenz (siehe `bar::dock_alpha`): mehr Transparenz → dunklere Pille.
+    let dock_alpha = dock as u32;
     for (i, p) in buf.iter_mut().enumerate() {
         let c = *p & 0x00ff_ffff;
         let b = (c & 0xff) as i32;
@@ -740,10 +738,10 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, b
                 }
             }
         }
-        // Dock-Schleier: Grundfarbe mit DOCK_ALPHA über das bisherige Bild.
+        // Dock-Schleier: Grundfarbe mit `dock_alpha` über das bisherige Bild.
         // Nur über den Flächen (Alpha < 255): Symbole und Text bleiben unberührt.
         if m > 0 && a < 255 {
-            let d = DOCK_ALPHA * m / 255 * (255 - a) / 255;
+            let d = dock_alpha * m / 255 * (255 - a) / 255;
             let keep = 255 - d;
             pb = pb * keep / 255 + (b0 as u32) * d / 255;
             pg = pg * keep / 255 + (g0 as u32) * d / 255;
