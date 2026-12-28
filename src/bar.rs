@@ -702,6 +702,22 @@ struct LayoutInput {
     /// Breite der Uhr samt Rand (logische Pixel): gemessen in Format, Schrift
     /// und Größe der Leiste (12 h ist breiter, "nur Uhrzeit" schmaler).
     clock_w: i32,
+    /// Polster des Docks am rechten (bzw. unteren) Rand in logischen Pixeln;
+    /// 0 = kein Dock. Der Systembereich rückt um diesen Wert von der Kante
+    /// weg, damit die Glas-Pille um ihn herum symmetrisch Platz hat.
+    dock: u8,
+}
+
+/// Polster des Docks in logischen Pixeln: Vorschau des Reglers, sonst
+/// Einstellung; 0, wenn die Leiste nicht durchsichtig ist (kein Dock).
+fn dock_pad_logical(settings: &crate::settings::Settings) -> u8 {
+    let pa = PREVIEW_ALPHA.load(Ordering::Relaxed);
+    let transparency = if pa != 255 { pa } else { settings.transparency };
+    if transparency == 0 {
+        return 0;
+    }
+    let pl = PREVIEW_DOCK_LEN.load(Ordering::Relaxed);
+    if pl != 255 { pl } else { settings.dock_len }
 }
 
 /// Kleinste Buttonbreite, bevor Buttons wegfallen (Symbol 24 px + Rand).
@@ -776,7 +792,7 @@ fn layout_horizontal(i: &LayoutInput) -> Layout {
     // Rechte Seite von außen nach innen. Die Desktop-Ecke nur, wenn sie in
     // Windows eingeschaltet ist; die Uhr sitzt knapp daneben.
     let desktop = RECT { left: w - if i.desktop_corner { px(dpi, DESKTOP_W) } else { 0 }, top: 0, right: w, bottom: h };
-    let clock_r = desktop.left - px(dpi, CLOCK_EDGE_GAP);
+    let clock_r = desktop.left - px(dpi, CLOCK_EDGE_GAP) - px(dpi, i.dock as i32);
     let clock = RECT { left: clock_r - px(dpi, i.clock_w), top, right: clock_r, bottom };
     let status = if i.primary {
         let glyphs = 2 + i.battery as i32;
@@ -904,7 +920,7 @@ fn layout_vertical(i: &LayoutInput) -> Layout {
 
     // Unten von außen nach innen.
     let desktop = RECT { left: 0, top: len - if i.desktop_corner { px(dpi, DESKTOP_W) } else { 0 }, right: w, bottom: len };
-    let clock = row(desktop.top - px(dpi, CLOCK_EDGE_GAP) - px(dpi, m.clock_h_v), px(dpi, m.clock_h_v));
+    let clock = row(desktop.top - px(dpi, CLOCK_EDGE_GAP) - px(dpi, i.dock as i32) - px(dpi, m.clock_h_v), px(dpi, m.clock_h_v));
     let status = if i.primary { row(clock.top - px(dpi, 4) - px(dpi, m.status_h_v), px(dpi, m.status_h_v)) } else { RECT { top: clock.top, bottom: clock.top, ..empty } };
     let n_tray = if i.primary { i.n_tray } else { 0 };
     let cell = px(dpi, m.tray_w);
@@ -1028,6 +1044,7 @@ unsafe fn current_layout(hwnd: HWND) -> Option<(Layout, Vec<(usize, HICON)>)> {
         search: if primary && settings.taskbar_search { crate::display::search_mode() } else { 0 },
         task_view: primary && crate::display::task_view_button(),
         clock_w: crate::clockfmt::width(&clock_spec(&settings, vertical), &clock_font(&settings, size), dpi) + 2 * CLOCK_PAD,
+        dock: dock_pad_logical(&settings),
     });
     if primary {
         tray::set_shown(l.tray.len());
@@ -6335,7 +6352,7 @@ mod tests {
                         for n_tray in [0, 4, 12] {
                             for (primary, usage, align_left, hidden_tray) in [(true, true, false, true), (true, false, true, false), (true, true, true, false), (false, false, false, false), (false, false, true, false)] {
                                 let clock_w = [clock_fallback_w(&m), 116 * m.font / 12, 44][n_tasks % 3];
-                                let i = LayoutInput { width, vertical: false, length: px(dpi, m.bar_h), dpi, n_tasks, n_tray, hidden_tray, battery: true, kbd: (n_tasks + n_tray) % 3 != 0, primary, usage, align_left, size, desktop_corner: n_tray != 4, search: (n_tasks % 4) as u32, task_view: n_tray % 2 == 0, clock_w };
+                                let i = LayoutInput { width, vertical: false, length: px(dpi, m.bar_h), dpi, n_tasks, n_tray, hidden_tray, battery: true, kbd: (n_tasks + n_tray) % 3 != 0, primary, usage, align_left, size, desktop_corner: n_tray != 4, search: (n_tasks % 4) as u32, task_view: n_tray % 2 == 0, clock_w, dock: 0 };
                                 let l = layout(&i);
                                 let ctx = format!("w={width} dpi={dpi} size={size:?} tasks={n_tasks} tray={n_tray} primary={primary} usage={usage} left={align_left}");
                                 let mut all: Vec<(&str, RECT)> = vec![("start", l.start), ("kbd", l.kbd), ("status", l.status), ("clock", l.clock), ("taskmgr", l.taskmgr)];
@@ -6522,6 +6539,32 @@ mod tests {
 
     /// Schriftwahl: nur installierte Schriften, sonst Segoe UI Variable bzw. Segoe UI.
     #[test]
+    fn system_dock_pad_moves_clock_in_and_keeps_pill_symmetric() {
+        for dpi in [96u32, 120, 144] {
+            let len = 58u8;
+            let l0 = layout(&LayoutInput { dock: 0, ..kbd_input(dpi, BarSize::Normal) });
+            let l = layout(&LayoutInput { dock: len, ..kbd_input(dpi, BarSize::Normal) });
+            assert_eq!(l0.clock.right - l.clock.right, px(dpi, len as i32), "Uhr rückt um das Polster nach innen (dpi={dpi})");
+            let c = system_cluster(&l).expect("Systemgruppe");
+            let docks = dock_rects(&l, dpi, 1920, l.desktop.bottom, false, len);
+            assert_eq!(docks.len(), 2);
+            let pill = docks[1];
+            assert_eq!(pill.right, l.clock.right + px(dpi, len as i32));
+            assert_eq!(pill.left, c.left - px(dpi, len as i32));
+            assert!(pill.right <= 1920 - px(dpi, 4), "Pille endet vor der Kante: {}", pill.right);
+            assert!(c.left >= pill.left && c.right <= pill.right);
+            // Senkrechte Leiste: Uhr rückt um das Polster nach oben.
+            let v0 = layout(&LayoutInput { width: px(dpi, 48), vertical: true, length: 1080, dock: 0, ..kbd_input(dpi, BarSize::Normal) });
+            let v = layout(&LayoutInput { width: px(dpi, 48), vertical: true, length: 1080, dock: len, ..kbd_input(dpi, BarSize::Normal) });
+            assert_eq!(v0.clock.bottom - v.clock.bottom, px(dpi, len as i32));
+            let vd = dock_rects(&v, dpi, px(dpi, 48), 1080, true, len);
+            let vpill = vd[1];
+            assert_eq!(vpill.bottom, v.clock.bottom + px(dpi, len as i32));
+            assert!(vpill.bottom <= 1080 - px(dpi, 4), "Pille endet vor der Unterkante: {}", vpill.bottom);
+        }
+    }
+
+    #[test]
     fn fonts_fall_back_when_missing() {
         use crate::settings::BarFont;
         assert!(font_installed("Segoe UI"));
@@ -6536,7 +6579,7 @@ mod tests {
 
     fn kbd_input(dpi: u32, size: BarSize) -> LayoutInput {
         let length = px(dpi, metrics(size).bar_h);
-        LayoutInput { width: 1920, vertical: false, length, dpi, n_tasks: 6, n_tray: 4, hidden_tray: true, battery: true, kbd: true, primary: true, usage: false, align_left: false, size, desktop_corner: true, search: 1, task_view: true, clock_w: clock_fallback_w(&metrics(size)) }
+        LayoutInput { width: 1920, vertical: false, length, dpi, n_tasks: 6, n_tray: 4, hidden_tray: true, battery: true, kbd: true, primary: true, usage: false, align_left: false, size, desktop_corner: true, search: 1, task_view: true, clock_w: clock_fallback_w(&metrics(size)), dock: 0 }
     }
 }
 
@@ -6549,7 +6592,7 @@ mod vertical_tests {
     #[test]
     fn drag_reorders_along_bar() {
         let dpi = 96;
-        let i = LayoutInput { width: px(dpi, BAR_W_V), vertical: true, length: 1080, dpi, n_tasks: 4, n_tray: 0, hidden_tray: false, battery: true, kbd: false, primary: false, usage: false, align_left: true, size: BarSize::Normal, desktop_corner: true, search: 0, task_view: false, clock_w: CLOCK_W };
+        let i = LayoutInput { width: px(dpi, BAR_W_V), vertical: true, length: 1080, dpi, n_tasks: 4, n_tray: 0, hidden_tray: false, battery: true, kbd: false, primary: false, usage: false, align_left: true, size: BarSize::Normal, desktop_corner: true, search: 0, task_view: false, clock_w: CLOCK_W, dock: 0 };
         let l = layout(&i);
         assert_eq!(l.tasks.len(), 4);
         let t = &l.tasks;
@@ -6609,7 +6652,7 @@ mod vertical_tests {
                     for n_tasks in [0, 5, 12, 25, 40] {
                         for n_tray in [0, 3, 10] {
                             for (primary, align_left, hidden_tray) in [(true, false, true), (true, true, false), (false, false, false)] {
-                                let i = LayoutInput { width, vertical: true, length, dpi, n_tasks, n_tray, hidden_tray, battery: true, kbd: (n_tasks + n_tray) % 3 != 0, primary, usage: true, align_left, size, desktop_corner: n_tray != 3, search: (n_tasks % 4) as u32, task_view: n_tray % 2 == 0, clock_w: if n_tasks % 2 == 0 { CLOCK_W } else { 116 } };
+                                let i = LayoutInput { width, vertical: true, length, dpi, n_tasks, n_tray, hidden_tray, battery: true, kbd: (n_tasks + n_tray) % 3 != 0, primary, usage: true, align_left, size, desktop_corner: n_tray != 3, search: (n_tasks % 4) as u32, task_view: n_tray % 2 == 0, clock_w: if n_tasks % 2 == 0 { CLOCK_W } else { 116 }, dock: 0 };
                                 let l = layout(&i);
                                 let ctx = format!("len={length} dpi={dpi} size={size:?} tasks={n_tasks} tray={n_tray} primary={primary} top={align_left}");
                                 let mut all: Vec<(&str, RECT)> = vec![("start", l.start), ("kbd", l.kbd), ("status", l.status), ("clock", l.clock), ("taskmgr", l.taskmgr), ("desktop", l.desktop)];
@@ -6841,7 +6884,7 @@ mod render {
                     small: font_face(dpi, m.font - 2, FW_NORMAL, face),
                 };
                 let text_w = clockfmt::width(&spec, &clockfmt::Font { face, size: m.font, bold }, dpi);
-                let i = LayoutInput { width: w, vertical: false, length: px(dpi, m.bar_h), dpi, n_tasks: 2, n_tray: 3, hidden_tray: true, battery: true, kbd: true, primary: true, usage: false, align_left: true, size, desktop_corner: corner, search: 0, task_view: false, clock_w: text_w + 2 * CLOCK_PAD };
+                let i = LayoutInput { width: w, vertical: false, length: px(dpi, m.bar_h), dpi, n_tasks: 2, n_tray: 3, hidden_tray: true, battery: true, kbd: true, primary: true, usage: false, align_left: true, size, desktop_corner: corner, search: 0, task_view: false, clock_w: text_w + 2 * CLOCK_PAD, dock: 0 };
                 let l = layout(&i);
                 // Leiste in einen eigenen Puffer zeichnen, dann an ihre Stelle kopieren.
                 let bh = i.length;
