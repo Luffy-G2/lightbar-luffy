@@ -165,7 +165,9 @@ key `transparent=1` is read as 22 %.
   from the setting `blur=` (0–100, default 40): `blur_radius(40) = 24`,
   `blur_radius(100) = 60`, `0` skips the blur. Inside the pill the blurred
   picture is baked in and the pixel becomes opaque (`a_out = m + a*(255-m)/255`),
-  then a veil of `DOCK_ALPHA` (160, ≈ 63 % of the theme background) covers it.
+  then a veil covers the background only: `d = DOCK_ALPHA * m/255 * (255-a)/255`
+  with `DOCK_ALPHA` 160 (≈ 63 % of the theme background). Pixels with `a = 255`
+  (icons, text) get no veil and stay at full brightness.
   So the dock is always darker and more solid than the bar, at any transparency
   (earlier versions left the pixel translucent while also mixing in the blur,
   which let the sharp desktop show through twice and made the dock look lighter). The **Transparent bar** submenu

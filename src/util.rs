@@ -741,8 +741,9 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, b
             }
         }
         // Dock-Schleier: Grundfarbe mit DOCK_ALPHA über das bisherige Bild.
-        if m > 0 {
-            let d = DOCK_ALPHA * m / 255;
+        // Nur über den Flächen (Alpha < 255): Symbole und Text bleiben unberührt.
+        if m > 0 && a < 255 {
+            let d = DOCK_ALPHA * m / 255 * (255 - a) / 255;
             let keep = 255 - d;
             pb = pb * keep / 255 + (b0 as u32) * d / 255;
             pg = pg * keep / 255 + (g0 as u32) * d / 255;
