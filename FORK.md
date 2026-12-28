@@ -152,18 +152,21 @@ key `transparent=1` is read as 22 %.
   alpha is raised to 1: Windows passes mouse clicks through layered-window
   pixels with alpha 0, so at 100 % the whole empty bar area would ignore the
   right-click (no menu) and other clicks. Alpha 1 looks the same.
-- Blur behind the bar (no Direct2D): `behind_for` takes one screen picture of
+- Blur behind the icons (no Direct2D): `behind_for` takes one screen picture of
   the bar rectangle with `BitBlt` while the bar window has `WDA_EXCLUDEFROMCAPTURE`
-  set, so it does not catch itself. `box_blur` (radius 12, two passes) softens it,
-  and the pixel loop adds `behind * (1 - alpha)` to the premultiplied colour. At
-  100 % (`alpha` 0) only the blurred picture and opaque pixels remain. The
-  picture is cached per window/rectangle and not live: it is taken again only
-  when the rectangle changes (move/resize) or `util::invalidate_behind()` is
-  called; the bar calls that on every `WM_SETTINGCHANGE` (new wallpaper, look
-  changes). Caching also stops a repaint loop, because toggling the capture
-  exclusion triggers a repaint (measured 257 ms CPU/s without any cache, 0.78
-  ms/s with the permanent cache). First picture logs `Blur-Aufnahme:
-  Ausschluss=…` and `Blur: Kanten vorher … nachher …`.
+  set, so it does not catch itself. `box_blur` (radius 12, two passes) softens it.
+  `paint_layered(hwnd, key, alpha, radius, blur_rect, f)` only mixes in the
+  blurred picture inside `blur_rect`, a pill with a soft edge (`round_mask`);
+  outside, the classic premultiplied pixel stays, so the desktop shows through
+  sharp. `bar::icon_cluster(&l)` gives the rectangle of Start, search, Task view,
+  `more` and `tasks`, padded by 5 logical px; the pill radius is half its height.
+  If `blur_rect` is `None`, no picture is taken at all. The picture is cached
+  per window/rectangle/radius and not live: it is taken again only when that key
+  changes or `util::invalidate_behind()` is called; the bar calls that on every
+  `WM_SETTINGCHANGE` (new wallpaper, look changes). Caching also stops a repaint
+  loop, because toggling the capture exclusion triggers a repaint (measured
+  257 ms CPU/s without any cache, 0.78 ms/s with the permanent cache). First
+  picture logs `Blur-Aufnahme: Ausschluss=…` and `Blur: Kanten vorher … nachher …`.
 - Two traps in `paint_layered`, both fixed: `UpdateLayeredWindow` needs a screen
   DC (`GetDC(NULL)`), not the paint DC of the window – otherwise it fails and
   nothing changes. And `COLORREF` is `0x00BBGGRR` while a 32-bit DIB stores

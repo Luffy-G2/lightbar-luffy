@@ -4940,14 +4940,48 @@ unsafe fn paint(hwnd: HWND) {
         }
     };
     if layered {
-        // Durchsichtige Leiste: Grundfläche und Flächen teils durchsichtig,
-        // Symbole und Text deckend; dahinter der weichgezeichnete Bildschirm.
+        // Durchsichtige Leiste: nur hinter der Symbolgruppe (Start, Suche,
+        // Aufgabenansicht, App-Symbole) liegt ein weichgezeichneter Streifen;
+        // der übrige Desktop ist scharf zu sehen.
         let preview = PREVIEW_ALPHA.load(Ordering::Relaxed);
         let alpha = if preview != 255 { preview } else { transparent_alpha(settings.transparency) };
-        paint_layered(hwnd, pal().bg, alpha, true, body);
+        let blur_rect = icon_cluster(&l).map(|c| {
+            let p = px(dpi, 5);
+            RECT { left: c.left - p, top: c.top - p, right: c.right + p, bottom: c.bottom + p }
+        });
+        paint_layered(hwnd, pal().bg, alpha, 12, blur_rect, body);
     } else {
         paint_buffered(hwnd, body);
     }
+}
+
+/// Rechteck um die Symbolgruppe der Leiste (Start, Suche, Aufgabenansicht,
+/// App-Symbole); `None`, wenn keine davon Platz hat.
+fn icon_cluster(l: &Layout) -> Option<RECT> {
+    let mut out: Option<RECT> = None;
+    let mut add = |r: &RECT| {
+        if r.right > r.left && r.bottom > r.top {
+            out = Some(match out {
+                None => *r,
+                Some(u) => RECT {
+                    left: u.left.min(r.left),
+                    top: u.top.min(r.top),
+                    right: u.right.max(r.right),
+                    bottom: u.bottom.max(r.bottom),
+                },
+            });
+        }
+    };
+    add(&l.start);
+    add(&l.search);
+    add(&l.taskview);
+    if let Some(m) = &l.more {
+        add(m);
+    }
+    for t in &l.tasks {
+        add(t);
+    }
+    out
 }
 
 // --------------------------------------------------------------- WndProc

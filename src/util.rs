@@ -515,9 +515,9 @@ fn box_blur(buf: &mut [u32], w: i32, h: i32, radius: i32) {
 }
 
 /// Zwischenspeicher für den weichgezeichneten Hintergrund: Schlüssel
-/// (Fenster, Größe, Position) und die Pixel.
+/// (Fenster, Größe, Position, Unschärfe-Radius) und die Pixel.
 struct BehindCache {
-    key: (isize, i32, i32, i32, i32),
+    key: (isize, i32, i32, i32, i32, i32),
     px: std::sync::Arc<Vec<u32>>,
 }
 
@@ -538,10 +538,10 @@ pub fn invalidate_behind() {
 /// gespeichert und nur nach `invalidate_behind` erneuert: das Umschalten von
 /// `WDA_EXCLUDEFROMCAPTURE` löst ein Neuzeichnen aus, und ohne Speicher würde
 /// sich das endlos wiederholen. Außerdem soll der Hintergrund nicht mitwandern.
-unsafe fn behind_for(hwnd: HWND, w: i32, h: i32) -> Option<std::sync::Arc<Vec<u32>>> {
+unsafe fn behind_for(hwnd: HWND, w: i32, h: i32, radius: i32) -> Option<std::sync::Arc<Vec<u32>>> {
     let mut wr: RECT = zeroed();
     GetWindowRect(hwnd, &mut wr);
-    let key = (hwnd as isize, w, h, wr.left, wr.top);
+    let key = (hwnd as isize, w, h, wr.left, wr.top, radius);
     if let Ok(g) = cache().lock() {
         if let Some(c) = g.as_ref() {
             if c.key == key {
@@ -549,7 +549,7 @@ unsafe fn behind_for(hwnd: HWND, w: i32, h: i32) -> Option<std::sync::Arc<Vec<u3
             }
         }
     }
-    let px = capture_blurred(hwnd, w, h, wr.left, wr.top)?;
+    let px = capture_blurred(hwnd, w, h, wr.left, wr.top, radius)?;
     let arc = std::sync::Arc::new(px);
     if let Ok(mut g) = cache().lock() {
         *g = Some(BehindCache { key, px: arc.clone() });
@@ -560,7 +560,7 @@ unsafe fn behind_for(hwnd: HWND, w: i32, h: i32) -> Option<std::sync::Arc<Vec<u3
 /// Bildschirm hinter dem Fenster aufnehmen und weichzeichnen (BGRA, `w`×`h`).
 /// Das eigene Fenster wird für die Aufnahme kurz ausgeschlossen
 /// (`WDA_EXCLUDEFROMCAPTURE`), damit es sich nicht selbst aufnimmt.
-unsafe fn capture_blurred(hwnd: HWND, w: i32, h: i32, left: i32, top: i32) -> Option<Vec<u32>> {
+unsafe fn capture_blurred(hwnd: HWND, w: i32, h: i32, left: i32, top: i32, radius: i32) -> Option<Vec<u32>> {
     let aff = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
     windows_sys::Win32::Graphics::Dwm::DwmFlush();
     static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -614,21 +614,34 @@ unsafe fn capture_blurred(hwnd: HWND, w: i32, h: i32, left: i32, top: i32) -> Op
             s
         };
         let before = e(&v);
-        box_blur(&mut v, w, h, 12);
-        box_blur(&mut v, w, h, 12);
+        box_blur(&mut v, w, h, radius);
+        box_blur(&mut v, w, h, radius);
         crate::util::log(&format!("Blur: Kanten vorher {before}, nachher {}", e(&v)));
         return Some(v);
     }
-    box_blur(&mut v, w, h, 12);
-    box_blur(&mut v, w, h, 12);
+    box_blur(&mut v, w, h, radius);
+    box_blur(&mut v, w, h, radius);
     Some(v)
+}
+
+/// Weiche Kante eines abgerundeten Rechtecks (Pille): 255 = ganz innen,
+/// 0 = außen, mit etwa 2 px Übergang.
+fn round_mask(x: i32, y: i32, r: &RECT, rad: i32) -> u32 {
+    let rad = rad.max(1);
+    let cx = x.clamp(r.left + rad, (r.right - 1 - rad).max(r.left + rad));
+    let cy = y.clamp(r.top + rad, (r.bottom - 1 - rad).max(r.top + rad));
+    let (dx, dy) = ((x - cx) as f64, (y - cy) as f64);
+    let t = rad as f64 - (dx * dx + dy * dy).sqrt();
+    let m = ((t + 0.5) / 2.0).clamp(0.0, 1.0);
+    (m * 255.0) as u32
 }
 
 /// Wie `paint_buffered`, aber für ein geschichtetes Fenster (`WS_EX_LAYERED`)
 /// mit Pro-Pixel-Alpha: die Grundfläche `key` wird um `alpha` durchsichtig
-/// (0 = ganz durchsichtig, 255 = deckend). Mit `blur` wird der Bildschirm
-/// dahinter aufgenommen und weichgezeichnet; durchsichtige Stellen zeigen ihn.
-pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, blur: bool, f: impl FnOnce(HDC, i32, i32)) {
+/// (0 = ganz durchsichtig, 255 = deckend). Nur im Rechteck `blur_rect` (Pille,
+/// Kundenkoordinaten) wird der Bildschirm dahinter aufgenommen und
+/// weichgezeichnet; außerhalb sieht man den Desktop scharf durch.
+pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, blur_rect: Option<RECT>, f: impl FnOnce(HDC, i32, i32)) {
     let mut ps: PAINTSTRUCT = zeroed();
     let hdc = BeginPaint(hwnd, &mut ps);
     let mut rc: RECT = zeroed();
@@ -673,8 +686,13 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, blur: bool, f:
     // Bis hierher gilt jedes Pixel als Fläche, ab `SOLID` als Text/Symbol.
     const SURF: i32 = 60;
     const SOLID: i32 = 110;
-    // Weichgezeichneter Bildschirm hinter der Leiste (nur wenn durchsichtig).
-    let behind = if blur && alpha < 255 { behind_for(hwnd, w, h) } else { None };
+    // Weichgezeichneter Bildschirm hinter der Leiste, nur im Rechteck der
+    // Symbolgruppe und nur wenn durchsichtig.
+    let behind = match blur_rect {
+        Some(br) if alpha < 255 => behind_for(hwnd, w, h, radius).map(|p| (p, br)),
+        _ => None,
+    };
+    let wu = w as usize;
     for (i, p) in buf.iter_mut().enumerate() {
         let c = *p & 0x00ff_ffff;
         let b = (c & 0xff) as i32;
@@ -695,9 +713,12 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, blur: bool, f:
         let mut pb = b as u32 * a / 255;
         let mut pg = g as u32 * a / 255;
         let mut pr = r as u32 * a / 255;
-        if let Some(bh) = &behind {
+        if let Some((bh, br)) = &behind {
             if let Some(q) = bh.get(i) {
-                let ia = 255 - a;
+                let (x, y) = ((i % wu) as i32, (i / wu) as i32);
+                let rad = ((br.bottom - br.top).min(br.right - br.left) / 2).max(1);
+                let m = round_mask(x, y, br, rad);
+                let ia = (255 - a) * m / 255;
                 pb += (q & 0xff) * ia / 255;
                 pg += ((q >> 8) & 0xff) * ia / 255;
                 pr += ((q >> 16) & 0xff) * ia / 255;
