@@ -18,6 +18,7 @@ mod clockfmt;
 mod chat;
 mod destlist;
 mod display;
+mod glass;
 mod glow;
 mod jumplist;
 mod kbd;

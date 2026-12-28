@@ -125,7 +125,7 @@ palette (IDs `ID_THEME + index`), so the file need not be edited by hand.
 - Hard-coded colors that stay fixed on purpose: status colors (red/amber/green),
   attention pulse, glow colors, close button, error text.
 
-### 8. Transparent bar with slider (`src/bar.rs`, `src/util.rs`, `src/menus.rs`)
+### 8. Glass, docks and sliders (`src/glass.rs`, `src/bar.rs`, `src/menus.rs`, `src/settings.rs`)
 
 `transparency=<percent>` (0–100) in `settings.txt`, or the **Transparent bar**
 submenu with its slider in the taskbar menu, makes the bar see-through. The old
@@ -159,6 +159,11 @@ key `transparent=1` is read as 22 %.
   cloaked windows) finds a full screen window on the bar's display.
   `update_fullscreen` and `secondaries_fullscreen` use it, so the bar stays
   hidden over a full screen video even when the focus is on another display.
+- The glass code lives in `src/glass.rs`: `box_blur`, `round_mask`, `mask_for`
+  (cached pill coverage, no per-pixel square root per paint), `behind_for` and
+  `capture_blurred` (cache, capture, blur), `paint_layered`, `blur_radius`,
+  `dock_alpha`, `grow_pill`, `refresh_wallpaper_if_changed`. `bar.rs` only keeps
+  the layout-dependent `dock_rects`/`icon_cluster`/`system_cluster`.
 - Blur behind the icons (no Direct2D): `behind_for` takes one screen picture of
   the bar rectangle with `BitBlt` while the bar window has `WDA_EXCLUDEFROMCAPTURE`
   set, so it does not catch itself. `box_blur` (two passes, dividing by the
@@ -167,10 +172,10 @@ key `transparent=1` is read as 22 %.
   `blur_radius(100) = 60`, `0` skips the blur. Inside the pill the blurred
   picture is baked in and the pixel becomes opaque (`a_out = m + a*(255-m)/255`),
   then a veil covers the background only: `d = dock * m/255 * (255-a)/255`.
-  `dock` (0..255) is computed from the bar opacity by `bar::dock_alpha(alpha)`:
-  55 % + 20 % × transparency, i.e. 140 at 0 %, 158 at 39 %, 188 at 100 % (test
-  `dock_alpha_grows_with_transparency`). More transparency → darker dock.
-  Pixels with `a = 255` (icons, text) get no veil and stay at full brightness.
+  `dock` (0..255) comes from the setting `dock_dark=` (0–100, default 70) via
+  `glass::dock_alpha(pct) = 255 * pct / 100` and the Dock submenu's live
+  Darkness slider (`ID_DOCK_DARK`). Pixels with `a = 255` (icons, text) get no
+  veil and stay at full brightness.
   So the dock is always darker and more solid than the bar, at any transparency
   (earlier versions left the pixel translucent while also mixing in the blur,
   which let the sharp desktop show through twice and made the dock look lighter). The **Transparent bar** submenu
@@ -247,7 +252,7 @@ target\release\lightbar.exe --install
 `--install` copies the exe to `%LOCALAPPDATA%\Programs\Lightbar`, creates the task
 "Lightbar", closes a running instance and starts the new one.
 
-At the time of writing: 192 tests pass, 4 ignored.
+At the time of writing: 194 tests pass, 4 ignored.
 
 ## How this fork was checked
 

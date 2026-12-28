@@ -28,6 +28,7 @@ use crate::menus::{self, Item};
 use crate::settings::BarSize;
 use crate::status::{self, Status};
 use crate::tray::{self, Click};
+use crate::glass;
 use crate::util::*;
 
 // Maße in logischen Pixeln (96 DPI), werden pro Monitor-DPI skaliert.
@@ -1770,6 +1771,8 @@ const MONITOR_IDS: usize = 50;
 const ID_THEME: usize = 130;
 const ID_TRANSPARENCY: usize = 30;
 const ID_BLUR: usize = 31;
+const ID_DOCK_DARK: usize = 32;
+const ID_DOCK_LEN: usize = 33;
 
 fn theme_label(t: crate::theme::Theme) -> &'static str {
     use crate::theme::Theme;
@@ -1804,6 +1807,8 @@ unsafe fn bar_menu(hwnd: HWND) {
     let live = |id: usize, v: u8| match id {
         ID_TRANSPARENCY => preview_transparency(v),
         ID_BLUR => preview_blur(v),
+        ID_DOCK_DARK => preview_dock_dark(v),
+        ID_DOCK_LEN => preview_dock_len(v),
         _ => {}
     };
     let id = menus::popup_with(
@@ -1837,13 +1842,23 @@ unsafe fn bar_menu(hwnd: HWND) {
                 t!("Farbsatz", "Theme"),
                 crate::theme::Theme::ALL.iter().enumerate().map(|(n, &th)| Item::Check(ID_THEME + n, theme_label(th), s.theme == th)).collect(),
             ),
+            // Abschnitt: durchsichtige Leiste und ihre Glas-Pillen ("Docks").
+            Item::Sep,
             Item::Sub(
                 t!("Durchsichtige Leiste", "Transparent bar"),
+                vec![Item::Slider(ID_TRANSPARENCY, t!("Durchsichtigkeit", "Transparency"), s.transparency, 100)],
+            ),
+            Item::Sub(
+                "Dock",
                 vec![
-                    Item::Slider(ID_TRANSPARENCY, t!("Durchsichtigkeit", "Transparency"), s.transparency, 100),
                     Item::Slider(ID_BLUR, t!("Unschärfe", "Blur"), s.blur, 100),
+                    Item::Sep,
+                    Item::Slider(ID_DOCK_DARK, t!("Dunkelheit", "Darkness"), s.dock_dark, 100),
+                    Item::Slider(ID_DOCK_LEN, t!("Länge", "Length"), s.dock_len, glass::DOCK_MAX_LEN),
                 ],
             ),
+            // Abschnitt: Anzeige-Optionen der Leiste.
+            Item::Sep,
             Item::Check(23, t!("Suche anzeigen", "Show search"), s.taskbar_search && crate::display::search_mode() > 0),
             Item::Check(24, t!("Aufgabenansicht anzeigen", "Show Task view"), crate::display::task_view_button()),
             Item::Check(29, t!("Automatisch ausblenden", "Auto-hide"), autohide_on()),
@@ -1851,6 +1866,7 @@ unsafe fn bar_menu(hwnd: HWND) {
             Item::Check(15, t!("Claude/Codex-Usage anzeigen", "Show Claude/Codex usage"), s.show_usage),
             Item::Check(5, t!("Tray-Icons in Akzentfarbe", "Tray icons in accent color"), s.mono_tray),
             Item::Check(18, t!("Präsentationsmodus", "Presentation mode"), s.presentation),
+            Item::Sep,
             Item::Sub(t!("Bildschirme", "Displays"), screens),
             Item::Sub(
                 t!("Sprache", "Language"),
@@ -1868,9 +1884,11 @@ unsafe fn bar_menu(hwnd: HWND) {
     // Regler-Vorschau gilt nur, solange das Menü offen ist: bei Abbruch (Esc,
     // Fokusverlust) oder jeder anderen Wahl wieder die echten Einstellungen
     // zeigen. Die Regler-Fälle räumen selbst auf.
-    if id != ID_TRANSPARENCY && id != ID_BLUR {
+    if !matches!(id, ID_TRANSPARENCY | ID_BLUR | ID_DOCK_DARK | ID_DOCK_LEN) {
         PREVIEW_ALPHA.store(255, Ordering::Relaxed);
         PREVIEW_BLUR.store(255, Ordering::Relaxed);
+        PREVIEW_DOCK_DARK.store(255, Ordering::Relaxed);
+        PREVIEW_DOCK_LEN.store(255, Ordering::Relaxed);
         sync_transparency();
         for b in all_bars() {
             InvalidateRect(b, null(), 0);
@@ -1901,7 +1919,29 @@ unsafe fn bar_menu(hwnd: HWND) {
             };
             crate::settings::update(|st| st.blur = v);
             PREVIEW_BLUR.store(255, Ordering::Relaxed);
-            crate::util::invalidate_behind();
+            glass::invalidate_behind();
+            for b in all_bars() {
+                InvalidateRect(b, null(), 0);
+            }
+        }
+        ID_DOCK_DARK => {
+            let v = match menus::last_slider() {
+                Some((id, v)) if id == ID_DOCK_DARK => v,
+                _ => s.dock_dark,
+            };
+            crate::settings::update(|st| st.dock_dark = v);
+            PREVIEW_DOCK_DARK.store(255, Ordering::Relaxed);
+            for b in all_bars() {
+                InvalidateRect(b, null(), 0);
+            }
+        }
+        ID_DOCK_LEN => {
+            let v = match menus::last_slider() {
+                Some((id, v)) if id == ID_DOCK_LEN => v,
+                _ => s.dock_len,
+            };
+            crate::settings::update(|st| st.dock_len = v);
+            PREVIEW_DOCK_LEN.store(255, Ordering::Relaxed);
             for b in all_bars() {
                 InvalidateRect(b, null(), 0);
             }
@@ -4304,6 +4344,12 @@ unsafe fn tick_secondaries() {
         fit_maximized(h);
     }
     secondaries_fullscreen();
+    // Diashow-Hintergrund: neues Bild → Blur-Aufnahme erneuern und neu zeichnen.
+    if crate::settings::get().transparency > 0 && glass::refresh_wallpaper_if_changed() {
+        for b in all_bars() {
+            InvalidateRect(b, null(), 0);
+        }
+    }
 }
 
 /// Zweitleisten bei Vollbild auf ihrem Monitor aus- bzw. wieder einblenden.
@@ -4705,34 +4751,47 @@ pub unsafe fn preview_transparency(pct: u8) {
     }
 }
 
-/// Größter Weichzeichner-Radius in Pixeln (bei Unschärfe = 100 %).
-const BLUR_MAX_RADIUS: i32 = 60;
-
-/// Radius des Weichzeichners für eine Stärke in Prozent (0 = scharf).
-/// 40 % → 24 px, 100 % → 60 px.
-fn blur_radius(pct: u8) -> i32 {
-    (pct.min(100) as i32 * BLUR_MAX_RADIUS + 50) / 100
-}
-
 /// Vorschau der Unschärfe während des Ziehens; 255 = keine Vorschau.
 static PREVIEW_BLUR: AtomicU8 = AtomicU8::new(255);
+/// Vorschau der Dock-Dunkelheit (Prozent, 0..100); 255 = keine Vorschau.
+static PREVIEW_DOCK_DARK: AtomicU8 = AtomicU8::new(255);
+/// Vorschau der Dock-Länge (Zuschlag je Seite); 255 = keine Vorschau.
+static PREVIEW_DOCK_LEN: AtomicU8 = AtomicU8::new(255);
 
-/// Dunkelheit der Dock-Pille (0..255) aus der Deckkraft der Leiste (0..255):
-/// feste Regel 55 % + 20 % × Transparenz. Bei 39 % Transparenz sind das 62 %
-/// (wie bisher ≈ 63 %), bei 100 % sind es 75 %; mehr Transparenz → dunklere Pille.
-fn dock_alpha(alpha: u8) -> u8 {
-    let up = 255 - alpha as u32; // 0 = deckend, 255 = ganz durchsichtig
-    (255 * (55 + 20 * up / 255) / 100).min(255) as u8
+/// Letzter Zeitpunkt der Unschärfe-Vorschau: jedes Ziehen neu aufzunehmen und
+/// zu warten wäre zu träge, darum höchstens alle 40 ms.
+static LAST_BLUR_PREVIEW: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+unsafe fn repaint_bars() {
+    for b in all_bars() {
+        InvalidateRect(b, null(), 0);
+    }
 }
 
 /// Regler gezogen: Unschärfe sofort umstellen und Leisten neu zeichnen.
 pub unsafe fn preview_blur(pct: u8) {
+    if let Ok(mut g) = LAST_BLUR_PREVIEW.lock() {
+        if g.is_some_and(|t| t.elapsed().as_millis() < 40) {
+            return;
+        }
+        *g = Some(std::time::Instant::now());
+    }
     // Der Radius steckt im Schlüssel des Zwischenspeichers: neuer Radius →
     // neue Aufnahme mit neuer Unschärfe.
     PREVIEW_BLUR.store(pct.min(100), Ordering::Relaxed);
-    for b in all_bars() {
-        InvalidateRect(b, null(), 0);
-    }
+    repaint_bars();
+}
+
+/// Regler gezogen: Dunkelheit des Docks sofort zeigen.
+pub unsafe fn preview_dock_dark(pct: u8) {
+    PREVIEW_DOCK_DARK.store(pct.min(100), Ordering::Relaxed);
+    repaint_bars();
+}
+
+/// Regler gezogen: Länge des Docks sofort zeigen.
+pub unsafe fn preview_dock_len(v: u8) {
+    PREVIEW_DOCK_LEN.store(v.min(glass::DOCK_MAX_LEN), Ordering::Relaxed);
+    repaint_bars();
 }
 
 /// Ist diese Leiste geschichtet (durchsichtig)? Dann zeichnet `paint_layered`.
@@ -5036,44 +5095,36 @@ unsafe fn paint(hwnd: HWND) {
         let preview = PREVIEW_ALPHA.load(Ordering::Relaxed);
         let alpha = if preview != 255 { preview } else { transparent_alpha(settings.transparency) };
         let pb = PREVIEW_BLUR.load(Ordering::Relaxed);
-        let radius = blur_radius(if pb != 255 { pb } else { settings.blur });
+        let radius = glass::blur_radius(if pb != 255 { pb } else { settings.blur });
+        let pd = PREVIEW_DOCK_DARK.load(Ordering::Relaxed);
+        let dock = glass::dock_alpha(if pd != 255 { pd } else { settings.dock_dark });
+        let pl = PREVIEW_DOCK_LEN.load(Ordering::Relaxed);
+        let len = if pl != 255 { pl } else { settings.dock_len };
         let mut crc: RECT = zeroed();
         GetClientRect(hwnd, &mut crc);
-        let docks = dock_rects(&l, dpi, crc.right, crc.bottom, vertical);
-        paint_layered(hwnd, pal().bg, alpha, radius, &docks, dock_alpha(alpha), body);
+        let docks = dock_rects(&l, dpi, crc.right, crc.bottom, vertical, len);
+        glass::paint_layered(hwnd, pal().bg, alpha, radius, &docks, dock, body);
     } else {
         paint_buffered(hwnd, body);
     }
-}
-
-/// Pille um einen Bereich: waagerecht `pad_x`, senkrecht `pad_y` größer, und
-/// mindestens `min_w` breit (mittig erweitert).
-fn grow_pill(c: RECT, pad_x: i32, pad_y: i32, min_w: i32) -> RECT {
-    let mut r = RECT { left: c.left - pad_x, top: c.top - pad_y, right: c.right + pad_x, bottom: c.bottom + pad_y };
-    if r.right - r.left < min_w {
-        let add = (min_w - (r.right - r.left) + 1) / 2;
-        r.left -= add;
-        r.right += add;
-    }
-    r
 }
 
 /// Glas-Pillen der Leiste (Kundenkoordinaten): die Symbolgruppe in der Mitte
 /// und der Systembereich (Tray, Eingabesprache, Status, Uhr). Beide sind etwas
 /// länger als ihr Inhalt und haben eine Mindestbreite – auch ohne App-Symbole
 /// bleibt so eine sichtbare Pille.
-fn dock_rects(l: &Layout, dpi: u32, bar_w: i32, bar_h: i32, vertical: bool) -> Vec<RECT> {
+fn dock_rects(l: &Layout, dpi: u32, bar_w: i32, bar_h: i32, vertical: bool, dock_len: u8) -> Vec<RECT> {
     // Lange Achse: waagerechte Leiste = x, senkrechte Leiste = y.
-    let (long_pad, short_pad) = (px(dpi, 20), px(dpi, 5));
+    let (long_pad, short_pad) = (px(dpi, dock_len as i32), px(dpi, 5));
     let mut out = Vec::new();
     for (bbox, min_long) in [(icon_cluster(l), px(dpi, 260)), (system_cluster(l), px(dpi, 220))] {
         let Some(c) = bbox else { continue };
         let mut r = if vertical {
             let t = RECT { left: c.top, top: c.left, right: c.bottom, bottom: c.right };
-            let g = grow_pill(t, long_pad, short_pad, min_long);
+            let g = glass::grow_pill(t, long_pad, short_pad, min_long);
             RECT { left: g.top, top: g.left, right: g.bottom, bottom: g.right }
         } else {
-            grow_pill(c, long_pad, short_pad, min_long)
+            glass::grow_pill(c, long_pad, short_pad, min_long)
         };
         let long = if vertical {
             r.top = r.top.max(0);
@@ -5834,7 +5885,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         0x0320 | WM_SETTINGCHANGE => {
             // Hintergrundbild oder Darstellung kann sich geändert haben: den
             // gespeicherten Weichzeichner-Hintergrund neu aufnehmen lassen.
-            crate::util::invalidate_behind();
+            glass::invalidate_behind();
             let area = if msg == WM_SETTINGCHANGE { setting_area(lp) } else { None };
             let action = if msg == WM_SETTINGCHANGE { setting_action(wp as u32, area.as_deref()) } else { SettingAction::Look };
             let main = hwnd == self::hwnd();
@@ -6127,39 +6178,6 @@ mod tests {
 
     const TERMINAL_OLD: &str = r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.21.2361.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe";
     const TERMINAL_NEW: &str = r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.22.10352.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe";
-
-    #[test]
-    fn grow_pill_keeps_min_width() {
-        let c = RECT { left: 500, top: 8, right: 540, bottom: 40 };
-        // Mit Polsterung 20 px: 80 breit; Mindestbreite 260 → je 90 dazu.
-        let r = grow_pill(c, 20, 5, 260);
-        assert_eq!(r.right - r.left, 260);
-        assert_eq!(r.left, 390);
-        assert_eq!(r.right, 650);
-        assert_eq!(r.top, 3);
-        assert_eq!(r.bottom, 45);
-        // Breit genug: nur Polsterung.
-        let wide = RECT { left: 100, top: 8, right: 600, bottom: 40 };
-        let r2 = grow_pill(wide, 20, 5, 260);
-        assert_eq!((r2.left, r2.right), (80, 620));
-    }
-
-    #[test]
-    fn dock_alpha_grows_with_transparency() {
-        assert_eq!(dock_alpha(255), 140);
-        assert_eq!(dock_alpha(156), 158);
-        assert_eq!(dock_alpha(1), 188);
-        assert!(dock_alpha(1) > dock_alpha(156) && dock_alpha(156) > dock_alpha(255));
-    }
-
-    #[test]
-    fn blur_radius_mapping() {
-        assert_eq!(blur_radius(0), 0);
-        assert_eq!(blur_radius(40), 24);
-        assert_eq!(blur_radius(100), 60);
-        assert_eq!(blur_radius(250), 60);
-        assert!(blur_radius(100) > blur_radius(60) && blur_radius(60) > blur_radius(20));
-    }
 
     #[test]
     fn status_glyph_hit() {

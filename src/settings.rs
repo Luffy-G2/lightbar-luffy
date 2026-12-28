@@ -205,13 +205,18 @@ pub struct Settings {
     /// der Bildschirm dahinter erscheint weichgezeichnet.
     pub transparency: u8,
     /// Stärke der Unschärfe hinter den Symbolen in Prozent (0 = scharf,
-    /// 100 = stark); Standard 40 ergibt Radius 24 px (`bar::blur_radius`).
+    /// 100 = stark); Standard 40 ergibt Radius 24 px (`glass::blur_radius`).
     pub blur: u8,
+    /// Dunkelheit der Dock-Pillen in Prozent (0 = ganz klar, 100 = volle
+    /// Grundfarbe); Standard 70.
+    pub dock_dark: u8,
+    /// Zuschlag der Dock-Länge je Seite in logischen Pixeln (0–80); Standard 20.
+    pub dock_len: u8,
 }
 
 // Usage-Anzeige standardmäßig aus: Sie liest lokale Logins und nutzt nicht
 // offiziell dokumentierte Schnittstellen – das soll man bewusst einschalten.
-const DEFAULTS: Settings = Settings { glow: GlowStyle::Aurora, mono_tray: false, clock_seconds: false, show_usage: false, usage_claude: true, usage_codex: true, start_logo: StartLogo::Orb, presentation: false, start_avatar: true, language: crate::i18n::LangSetting::Auto, input_lang: true, taskbar_search: false, week_numbers: false, bar_size: BarSize::Auto, clock_display: ClockDisplay::DateTime, clock_format: String::new(), bar_font: BarFont::SegoeVariable, clock_bold: false, theme: crate::theme::Theme::Dark, transparency: 0, blur: 40 };
+const DEFAULTS: Settings = Settings { glow: GlowStyle::Aurora, mono_tray: false, clock_seconds: false, show_usage: false, usage_claude: true, usage_codex: true, start_logo: StartLogo::Orb, presentation: false, start_avatar: true, language: crate::i18n::LangSetting::Auto, input_lang: true, taskbar_search: false, week_numbers: false, bar_size: BarSize::Auto, clock_display: ClockDisplay::DateTime, clock_format: String::new(), bar_font: BarFont::SegoeVariable, clock_bold: false, theme: crate::theme::Theme::Dark, transparency: 0, blur: 40, dock_dark: 70, dock_len: 20 };
 
 static CURRENT: Mutex<Option<Settings>> = Mutex::new(None);
 /// Zeilen aus settings.txt, die diese Version nicht kennt. Beim Speichern
@@ -245,6 +250,8 @@ const KNOWN: &[&str] = &[
     "theme",
     "transparency",
     "blur",
+    "dock_dark",
+    "dock_len",
     "transparent",
 ];
 
@@ -285,6 +292,8 @@ fn parse(text: &str) -> (Settings, Vec<String>) {
             "theme" => s.theme = crate::theme::Theme::parse(v).unwrap_or(s.theme),
             "transparency" => s.transparency = v.parse::<i32>().unwrap_or(0).clamp(0, 100) as u8,
             "blur" => s.blur = v.parse::<i32>().unwrap_or(40).clamp(0, 100) as u8,
+            "dock_dark" => s.dock_dark = v.parse::<i32>().unwrap_or(70).clamp(0, 100) as u8,
+            "dock_len" => s.dock_len = v.parse::<i32>().unwrap_or(20).clamp(0, 80) as u8,
             // Alte Ja/Nein-Einstellung (erste Fassung): an = 22 % durchsichtig.
             "transparent" if on => s.transparency = s.transparency.max(22),
             _ => {
@@ -302,7 +311,7 @@ fn parse(text: &str) -> (Settings, Vec<String>) {
 fn serialize(s: &Settings, extra: &[String]) -> String {
     let b = |v: bool| if v { "1" } else { "0" };
     let mut text = format!(
-        "glow={}\nmono_tray={}\nclock_seconds={}\nshow_usage={}\nusage_claude={}\nusage_codex={}\nstart_logo={}\npresentation={}\nstart_avatar={}\nlanguage={}\ninput_lang={}\ntaskbar_search={}\nweek_numbers={}\nbar_size={}\nclock_display={}\nclock_format={}\nbar_font={}\nclock_bold={}\ntheme={}\ntransparency={}\nblur={}\n",
+        "glow={}\nmono_tray={}\nclock_seconds={}\nshow_usage={}\nusage_claude={}\nusage_codex={}\nstart_logo={}\npresentation={}\nstart_avatar={}\nlanguage={}\ninput_lang={}\ntaskbar_search={}\nweek_numbers={}\nbar_size={}\nclock_display={}\nclock_format={}\nbar_font={}\nclock_bold={}\ntheme={}\ntransparency={}\nblur={}\ndock_dark={}\ndock_len={}\n",
         s.glow.key(),
         b(s.mono_tray),
         b(s.clock_seconds),
@@ -324,7 +333,9 @@ fn serialize(s: &Settings, extra: &[String]) -> String {
         b(s.clock_bold),
         s.theme.key(),
         s.transparency,
-        s.blur
+        s.blur,
+        s.dock_dark,
+        s.dock_len
     );
     for line in extra {
         text.push_str(line);
@@ -549,6 +560,21 @@ mod tests {
         assert_eq!(parse("blur=500\n").0.blur, 100);
         assert_eq!(parse("blur=-3\n").0.blur, 0);
         assert_eq!(parse("blur=abc\n").0.blur, 40);
+    }
+
+    #[test]
+    fn dock_settings_round_trip_and_clamp() {
+        let d = parse("").0;
+        assert_eq!((d.dock_dark, d.dock_len), (70, 20));
+        let (s, extra) = parse("dock_dark=85\ndock_len=40\n");
+        assert_eq!((s.dock_dark, s.dock_len), (85, 40));
+        assert!(extra.is_empty());
+        let out = serialize(&s, &extra);
+        assert!(out.contains("dock_dark=85\n") && out.contains("dock_len=40\n"));
+        let (c, _) = parse("dock_dark=500\ndock_len=-4\n");
+        assert_eq!((c.dock_dark, c.dock_len), (100, 0));
+        let (c2, _) = parse("dock_len=250\n");
+        assert_eq!(c2.dock_len, 80);
     }
 
     #[test]
