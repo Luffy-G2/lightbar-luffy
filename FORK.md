@@ -240,7 +240,13 @@ key `transparent=1` is read as 22 %.
 | `src/menus.rs` | New custom menu window, submenus, placement, hibernate, tests |
 | `src/start.rs` | Tabs, recent apps, recent files, layout reserve, `WM_ACTIVATE` guard |
 | `src/bar.rs` | Uses `menus::popup`; clears animation state on bar handover |
+| `src/bar/animation.rs` | Button springs, drag slide, pulse, glow sync (split out of `bar.rs`) |
 | `src/bar/apps.rs` | Pins, window list/groups, launch and click actions (split out of `bar.rs`) |
+| `src/bar/fullscreen.rs` | Fullscreen detection and fitting maximized windows (split out of `bar.rs`) |
+| `src/bar/uia.rs` | UI Automation: elements, focus, keyboard (split out of `bar.rs`) |
+| `src/bar/appbar.rs` | AppBar forwarding to Explorer (split out of `bar.rs`) |
+| `src/bar/wndproc.rs` | Window procedure and `create` of the bar (split out of `bar.rs`) |
+| `src/bar/tests.rs` | Bar tests: layout, vertical bar, auto-hide, AppBar, render (split out of `bar.rs`) |
 | `src/bar/layout.rs` | Horizontal/vertical layout and dock rectangles (split out of `bar.rs`) |
 | `src/bar/menu.rs` | Taskbar, app, status, input, audio and clock menus (split out of `bar.rs`) |
 | `src/bar/monitors.rs` | Monitors, docking, work area, auto-hide (split out of `bar.rs`) |
