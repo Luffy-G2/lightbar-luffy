@@ -155,7 +155,8 @@ pub(super) const BTN_MIN_W: i32 = 32;
 /// zuletzt fallen Buttons am Ende weg, statt sich mit dem Rest zu überlappen.
 #[cfg(test)]
 pub(super) fn layout(i: &LayoutInput) -> Layout {
-    layout_styled(i, crate::settings::get().style.pills())
+    // Tests laufen unabhängig von der Stil-Einstellung des Nutzers (klassisch).
+    layout_styled(i, false)
 }
 
 /// Aufteilung passend zum Stil: `pills` = neuer Look (Lücke zwischen
@@ -386,7 +387,7 @@ pub(super) fn layout_vertical_styled(i: &LayoutInput, pills: bool) -> Layout {
     let need = |count: i32, bh: i32| count * bh + (count - 1) * gap + group_gap;
     let room = |shown: usize| tray_top(shown) - top_end - 2 * gap;
     let (mut srch, mut tv) = (i.search > 0, i.task_view);
-    let (shown, bh, fit, fixed) = loop {
+    let (shown, bh, fit, fixed, ggap) = loop {
         let fixed = srch as i32 + tv as i32;
         let count = i.n_tasks as i32 + 1 + fixed;
         let (mut shown, mut bh) = (n_tray, px(dpi, m.btn_h));
@@ -398,7 +399,19 @@ pub(super) fn layout_vertical_styled(i: &LayoutInput, pills: bool) -> Layout {
                 break;
             }
         }
-        let fit = (((tray_top(shown) - gap - (top_end + gap) + gap - group_gap) / (bh + gap)).max(1) as usize).min(count as usize);
+        let avail_rows = tray_top(shown) - gap - (top_end + gap) + gap;
+        let mut fit = ((avail_rows - group_gap) / (bh + gap)).max(1) as usize;
+        let mut gg = group_gap;
+        // Eng: ohne die Extra-Lücke des neuen Stils passen vielleicht doch noch
+        // Start + "…" (oder mehr Apps). Dann gilt für dieses Layout `gg = 0`.
+        if i.n_tasks > 0 && fit <= 1 + fixed as usize && group_gap > 0 {
+            let f2 = (avail_rows / (bh + gap)).max(1) as usize;
+            if f2 > fit {
+                fit = f2;
+                gg = 0;
+            }
+        }
+        let fit = fit.min(count as usize);
         if i.n_tasks > 0 && fit < 2 + fixed as usize && (tv || srch) {
             if tv {
                 tv = false;
@@ -407,13 +420,16 @@ pub(super) fn layout_vertical_styled(i: &LayoutInput, pills: bool) -> Layout {
             }
             continue;
         }
-        break (shown, bh, fit, fixed);
+        break (shown, bh, fit, fixed, gg);
     };
 
     let lo = top_end + gap;
     let hi = tray_top(shown) - gap;
     let count = i.n_tasks as i32 + 1 + fixed;
-    let total = need(count, bh).min(fit as i32 * (bh + gap) - gap);
+    // `need` enthält die Extra-Lücke des neuen Stils, die Obergrenze `fit`
+    // (Anzahl Plätze) muss sie ebenfalls enthalten – sonst läuft die letzte
+    // App in den Tray-Bereich.
+    let total = need(count, bh).min(fit as i32 * (bh + gap) - gap + ggap);
     let mut y = if i.align_left { lo } else { ((len - total) / 2).clamp(lo, (hi - total).max(lo)) };
     let mut next = || {
         let r = row(y, bh);
@@ -423,8 +439,8 @@ pub(super) fn layout_vertical_styled(i: &LayoutInput, pills: bool) -> Layout {
     let start = next();
     let search = if srch { next() } else { empty };
     let taskview = if tv { next() } else { empty };
-    if group_gap > 0 {
-        y += group_gap;
+    if ggap > 0 {
+        y += ggap;
     }
     // Neuer Stil: die Lücke vor den Apps ist verbraucht.
     let mut next = || {

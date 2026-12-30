@@ -464,6 +464,7 @@ mod vertical_tests {
     /// Platz landen hinter dem "…"-Knopf.
     #[test]
     fn vertical_layout_fits() {
+        for pills in [false, true] {
         for length in [600, 768, 900, 1080, 1200, 1440, 1600, 1920, 2160] {
             for dpi in [96, 120, 144, 192] {
                 for size in BarSize::ALL {
@@ -472,8 +473,8 @@ mod vertical_tests {
                         for n_tray in [0, 3, 10] {
                             for (primary, align_left, hidden_tray) in [(true, false, true), (true, true, false), (false, false, false)] {
                                 let i = LayoutInput { width, vertical: true, length, dpi, n_tasks, n_tray, hidden_tray, battery: true, kbd: (n_tasks + n_tray) % 3 != 0, primary, usage: true, align_left, size, desktop_corner: n_tray != 3, search: (n_tasks % 4) as u32, task_view: n_tray % 2 == 0, clock_w: if n_tasks % 2 == 0 { CLOCK_W } else { 116 }, dock: 0 };
-                                let l = layout(&i);
-                                let ctx = format!("len={length} dpi={dpi} size={size:?} tasks={n_tasks} tray={n_tray} primary={primary} top={align_left}");
+                                let l = layout_styled(&i, pills);
+                                let ctx = format!("len={length} dpi={dpi} size={size:?} tasks={n_tasks} tray={n_tray} primary={primary} top={align_left} pills={pills}");
                                 let mut all: Vec<(&str, RECT)> = vec![("start", l.start), ("kbd", l.kbd), ("status", l.status), ("clock", l.clock), ("taskmgr", l.taskmgr), ("desktop", l.desktop)];
                                 all.extend(l.tasks.iter().map(|r| ("task", *r)));
                                 all.extend(l.tray.iter().map(|r| ("tray", *r)));
@@ -501,6 +502,7 @@ mod vertical_tests {
                     }
                 }
             }
+        }
         }
     }
 }

@@ -244,7 +244,12 @@ key `transparent=1` is read as 22 %.
   indicator (short line for the active app, dot for running apps). They also set
   theme, transparency, blur, darkness and length to fit the look.
 - `src/glass.rs`: `PillFx` adds gloss, rim and a light left pill in the pixel
-  loop; with no effects the picture is the same as before.
+  loop; with no effects the picture is the same as before. The rim has a thin
+  bright core plus a soft glow to the inside; gloss fades down from the top
+  edge. Tuned on screen against the reference pictures: Glass uses a clear
+  centre with a strong glow rim, DarkPills a strong top gloss.
+- Vertical bars with the new styles keep the last app inside the bar (the
+  extra gap between Start group and apps is counted in the space limit).
 - Update check: **Check for updates** in the bar menu asks GitHub for the
   newest `-luffy.` tag. A newer tag shows **Update available: v…** and opens the
   release page in the browser (source only, no download). It runs in the
@@ -293,7 +298,7 @@ target\release\lightbar.exe --install
 `--install` copies the exe to `%LOCALAPPDATA%\Programs\Lightbar`, creates the task
 "Lightbar", closes a running instance and starts the new one.
 
-At the time of writing: 209 tests pass, 4 ignored.
+At the time of writing: 210 tests pass, 4 ignored.
 
 ## How this fork was checked
 

@@ -53,8 +53,8 @@ impl StylePreset {
     pub fn gloss(self) -> u8 {
         match self {
             StylePreset::Classic => 0,
-            StylePreset::Glass => 58,
-            StylePreset::DarkPills => 48,
+            StylePreset::Glass => 30,
+            StylePreset::DarkPills => 100,
         }
     }
 
@@ -62,8 +62,8 @@ impl StylePreset {
     pub fn rim(self) -> u8 {
         match self {
             StylePreset::Classic => 0,
-            StylePreset::Glass => 96,
-            StylePreset::DarkPills => 80,
+            StylePreset::Glass => 200,
+            StylePreset::DarkPills => 165,
         }
     }
 
@@ -71,7 +71,7 @@ impl StylePreset {
     pub fn light_left(self) -> u8 {
         match self {
             StylePreset::Classic => 0,
-            StylePreset::Glass => 44,
+            StylePreset::Glass => 8,
             StylePreset::DarkPills => 0,
         }
     }
@@ -82,7 +82,7 @@ pub fn values(p: StylePreset) -> PresetValues {
     match p {
         StylePreset::Classic => PresetValues { theme: Theme::Dark, transparency: 0, blur: 40, dock_dark: 70, dock_len: 20 },
         StylePreset::Glass => PresetValues { theme: Theme::Midnight, transparency: 82, blur: 65, dock_dark: 30, dock_len: 22 },
-        StylePreset::DarkPills => PresetValues { theme: Theme::Oled, transparency: 100, blur: 80, dock_dark: 88, dock_len: 18 },
+        StylePreset::DarkPills => PresetValues { theme: Theme::Oled, transparency: 100, blur: 80, dock_dark: 90, dock_len: 18 },
     }
 }
 

@@ -433,16 +433,20 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, b
                             k += (e.light as f32 / 255.0) * cover;
                         }
                         if e.gloss > 0 {
-                            // Oberes Drittel: hell, nach unten weich ausblendend.
+                            // Oberer Teil: heller Glanz, nach unten weich ausblendend.
                             let u = (y - rect.top) as f32 / h;
-                            let g = (1.0 - u / 0.55).clamp(0.0, 1.0).powf(1.6);
+                            let g = (1.0 - u / 0.62).clamp(0.0, 1.0).powf(1.35);
                             k += (e.gloss as f32 / 255.0) * g * cover;
                         }
                         if e.rim > 0 {
-                            // Dünner heller Rand innen; oben stärker als unten.
-                            let edge = if (y - rect.top) * 2 < rect.bottom - rect.top { 1.0 } else { 0.55 };
-                            let r = ((1.8 - d) / 1.8).clamp(0.0, 1.0) as f32;
-                            k += (e.rim as f32 / 255.0) * r * edge * cover;
+                            // Heller Rand innen: schmaler Kern und weicher Schein nach
+                            // innen; oben stärker als unten. Der Rand bleibt auch im
+                            // weichen Maskenübergang (cover) sichtbar.
+                            let edge = if (y - rect.top) * 2 < rect.bottom - rect.top { 1.0 } else { 0.7 };
+                            let core = ((2.4 - d) / 2.4).clamp(0.0, 1.0) as f32;
+                            let halo = (((10.0 - d) / 10.0).clamp(0.0, 1.0) as f32).powf(2.5) * 0.4;
+                            let cover_r = cover.max(0.65);
+                            k += (e.rim as f32 / 255.0) * (core + halo).min(1.0) * edge * cover_r;
                         }
                         let k = k.clamp(0.0, 1.0);
                         if k > 0.001 {
