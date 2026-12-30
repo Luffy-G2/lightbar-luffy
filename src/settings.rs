@@ -350,6 +350,15 @@ fn serialize(s: &Settings, extra: &[String]) -> String {
     text
 }
 
+/// Sprache aus den frisch gelesenen Einstellungen übernehmen.
+#[cfg(not(test))]
+fn apply_language(s: &Settings) {
+    crate::i18n::set(crate::i18n::resolve(s.language));
+}
+
+#[cfg(test)]
+fn apply_language(_: &Settings) {}
+
 fn load() -> Settings {
     let Some(dir) = dir() else { return DEFAULTS };
     let file = dir.join("settings.txt");
@@ -374,6 +383,7 @@ fn load() -> Settings {
             LOAD_FAILED.store(false, Ordering::Relaxed);
             remember_stamp();
             crate::theme::set(s.theme);
+            apply_language(&s);
             s
         }
         // Nicht lesbar: mit Standardwerten laufen, die Datei aber nicht
@@ -472,6 +482,7 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
         save(&s);
     }
     crate::theme::set(s.theme);
+    apply_language(&s);
     if let Ok(mut g) = CURRENT.lock() {
         *g = Some(s);
     }

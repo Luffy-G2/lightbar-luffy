@@ -239,9 +239,13 @@ pub unsafe fn pick(hwnd: HWND) -> Option<PathBuf> {
         }
     }
     let _guard = Guard;
-    // Filter: Paare aus Beschreibung und Muster, doppelt NUL am Ende.
-    let filter: Vec<u16> = "Icons (*.ico;*.bmp)\0*.ico;*.bmp\0All files (*.*)\0*.*\0\0".encode_utf16().collect();
-    let title = w16("Choose icon");
+    // Filter: Beschreibung und Muster, doppelt NUL am Ende. Nur Dateien, die
+    // `set` auch annimmt.
+    let mut filter: Vec<u16> = t!("Symbole (*.ico;*.bmp)", "Icons (*.ico;*.bmp)").encode_utf16().collect();
+    filter.push(0);
+    filter.extend("*.ico;*.bmp".encode_utf16());
+    filter.extend([0, 0]);
+    let title = w16(t!("Icon wählen", "Choose icon"));
     let mut buf = vec![0u16; MAX_PATH_CHARS];
     let mut ofn: OPENFILENAMEW = std::mem::zeroed();
     ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;

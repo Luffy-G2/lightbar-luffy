@@ -184,3 +184,5 @@ Custom (theme.txt)=Personnalisé (theme.txt)
 Edit custom theme (theme.txt)=Modifier le thème personnalisé (theme.txt)
 Choose icon …=Choisir une icône …
 Reset icon=Réinitialiser l’icône
+Choose icon=Choisir une icône
+Icons (*.ico;*.bmp)=Icônes (*.ico;*.bmp)

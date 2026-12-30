@@ -148,7 +148,7 @@ Right-click the taskbar → **Theme** picks the colors of the taskbar, the Start
 
 Example: `theme=nord`. An unknown name keeps the default (`dark`).
 
-For `custom`, right-click the taskbar → Theme → **Edit custom theme (theme.txt)** creates the file with Midnight colors and opens it in Notepad. Each line is `key=#rrggbb` for `bg`, `panel`, `field`, `border`, `hover`, `active`, `dim`, `text` and `sub`. Missing lines keep the Midnight default. The file is read again each time a taskbar menu opens.
+For `custom`, right-click the taskbar → Theme → **Edit custom theme (theme.txt)** creates the file with Midnight colors and opens it in Notepad. Each line is `key=#rrggbb` for `bg`, `panel`, `field`, `border`, `hover`, `active`, `dim`, `text` and `sub`. Missing lines keep the Midnight default. The file is read again each time a taskbar menu opens, and within 30 seconds; the bar and Start page repaint when the colors change.
 
 ### Style
 

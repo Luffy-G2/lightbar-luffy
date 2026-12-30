@@ -248,13 +248,15 @@ fn custom_palette() -> &'static Palette {
 }
 
 /// Eigene Palette setzen; gleich gebliebene Paletten werden nicht neu angelegt.
-fn store_custom(p: Palette) {
+/// `true`, wenn sich die Palette geändert hat.
+fn store_custom(p: Palette) -> bool {
     let old = CUSTOM.load(Ordering::Relaxed);
     if !old.is_null() && unsafe { *old } == p {
-        return;
+        return false;
     }
     let leaked: &'static Palette = Box::leak(Box::new(p));
     CUSTOM.store(leaked as *const Palette as *mut Palette, Ordering::Relaxed);
+    true
 }
 
 /// Pfad der eigenen Palette (`%APPDATA%\Lightbar\theme.txt`). Fehlt die Datei,
@@ -269,15 +271,16 @@ pub fn custom_file() -> Option<PathBuf> {
 }
 
 /// `theme.txt` neu lesen und die eigene Palette ersetzen. Fehlt die Datei oder
-/// ist sie nicht lesbar, gelten die Standardfarben.
-pub fn reload_custom() {
+/// ist sie nicht lesbar, gelten die Standardfarben. `true`, wenn sich die
+/// Palette geändert hat.
+pub fn reload_custom() -> bool {
     let text = crate::util::data_dir()
         .and_then(|d| std::fs::read_to_string(d.join(CUSTOM_FILE)).ok());
     let p = match text {
         Some(t) => parse_custom(&t),
         None => CUSTOM_DEFAULT,
     };
-    store_custom(p);
+    store_custom(p)
 }
 
 /// Vorlage für eine neue `theme.txt`.

@@ -781,11 +781,15 @@ unsafe fn on_volume_glyph(hwnd: HWND, x: i32) -> bool {
 unsafe fn manual_edits() {
     if crate::settings::reload_if_changed() {
         crate::util::log("settings.txt von Hand geändert – neu gelesen");
+        let lang = crate::i18n::current();
         apply_style(true);
+        if crate::i18n::current() != lang {
+            crate::start::language_changed();
+        }
     }
     // Eigene Farben in theme.txt: kleine Datei, bei jedem Menüöffnen frisch lesen.
-    if crate::settings::get().theme == crate::theme::Theme::Custom {
-        crate::theme::reload_custom();
+    if crate::settings::get().theme == crate::theme::Theme::Custom && crate::theme::reload_custom() {
+        apply_style(false);
     }
 }
 

@@ -427,6 +427,9 @@ pub unsafe fn refresh_icons() {
     for b in all_bars() {
         if !b.is_null() {
             refresh(b, None);
+            // `refresh` zeichnet nur bei geänderter Gruppe neu; alle Leisten
+            // sollen das neue Symbol sofort zeigen.
+            InvalidateRect(b, null(), 0);
         }
     }
 }

@@ -14,7 +14,7 @@ use windows_sys::Win32::Networking::WinHttp::*;
 use crate::util::{log, w16};
 
 /// Tag of this build. Bump this line with each fork release.
-pub const FORK_TAG: &str = "v0.2.19-luffy.5";
+pub const FORK_TAG: &str = "v0.2.19-luffy.6";
 
 /// URL prefix for release links (checked before opening a link).
 const API_HOST: &str = "api.github.com";

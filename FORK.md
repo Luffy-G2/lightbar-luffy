@@ -271,11 +271,13 @@ key `transparent=1` is read as 22 %.
   and `custom`. `custom` reads `%APPDATA%\Lightbar\theme.txt` (`key=#rrggbb`
   for bg, panel, field, border, hover, active, dim, text, sub). A missing file
   gives a template with Midnight colors. The file is re-read each time a
-  taskbar menu opens while `custom` is active. The menu has **Edit custom theme
+  taskbar menu opens while `custom` is active, and within 30 seconds; the bar
+  and Start page repaint when the colors change. The menu has **Edit custom theme
   (theme.txt)** under Theme, which creates and opens the file.
 - **Own pin icons** (`src/pin_icon.rs`, `src/bar/apps.rs`, `src/bar/menu.rs`):
   right-click a pinned app → **Choose icon …** opens a file dialog for `.ico`
-  or `.bmp` files; **Reset icon** removes it. Stored in
+  or `.bmp` files (filter and title follow the UI language); **Reset icon**
+  removes it. All bars repaint at once, also the second monitor. Stored in
   `%APPDATA%\Lightbar\pin_icons.txt` (`<key>\t<path>`). Icons load via
   `LoadImageW` (ICO) or `CreateIconIndirect` (BMP). `Cargo.toml` adds
   `Win32_UI_Controls_Dialogs`.
