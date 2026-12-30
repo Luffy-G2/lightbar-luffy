@@ -112,6 +112,15 @@ fn layout_hotkey(vk: u16, win: bool, shift: bool, ctrl: bool, alt: bool) -> bool
     (vk == VK_SPACE && win) || (is_shift && (alt || ctrl)) || ((is_alt || is_ctrl) && shift)
 }
 
+/// Ein anderer Win-Tasten-Hook (z. B. rustyfiles bei Win+V) hat die Kombi-Taste
+/// geschluckt und schickt seine eigene Maskierungstaste 0xE8 per SendInput.
+/// Der ältere Hook sieht die Kombi-Taste dann nie. Damit wir das Halten trotzdem
+/// als Kombi werten und beim Loslassen von Win nicht unser Startmenü öffnen,
+/// zählt die fremde (injizierte) Maskierungstaste als Kombi-Taste.
+fn foreign_mask_is_combo(injected: bool, vk: u16, win_down: bool) -> bool {
+    injected && vk == VK_MASK && win_down
+}
+
 unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         let k = &*(lp as *const KBDLLHOOKSTRUCT);
@@ -126,6 +135,9 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             if layout_hotkey(vk, win_physically_down(), shift, ctrl, alt) {
                 PostMessageW(bar::hwnd(), bar::WM_BAR_KBD, 0, 0);
             }
+        }
+        if foreign_mask_is_combo(injected, vk, WIN_DOWN.load(Ordering::Relaxed)) {
+            COMBO.store(true, Ordering::Relaxed);
         }
         if !injected {
             // Losgelassene Kombi-Taste (egal in welchem Zweig, auch nach der
@@ -266,6 +278,16 @@ mod tests {
         assert_eq!(action(0x33, ALT), Some(Action::JumpList(2)));
         // Mehrere Zusatztasten (Strg+Shift+Win+Zahl = als Admin): Windows.
         assert_eq!(action(0x31, (true, true, false)), None);
+    }
+
+    #[test]
+    fn foreign_mask_key_marks_the_hold_as_a_combo() {
+        // rustyfiles schluckt Win+V und schickt 0xE8 als injizierte Maskierungstaste,
+        // solange Win unten ist. Ohne das öffnete das Loslassen von Win unser Startmenü.
+        assert!(foreign_mask_is_combo(true, VK_MASK, true));
+        assert!(!foreign_mask_is_combo(false, VK_MASK, true));
+        assert!(!foreign_mask_is_combo(true, b'V' as u16, true));
+        assert!(!foreign_mask_is_combo(true, VK_MASK, false));
     }
 
     #[test]
