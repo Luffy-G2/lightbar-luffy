@@ -58,6 +58,8 @@ Honest answer, based on what was measured and built – including where it is *n
 - **Menus in the Start style** – the power menu, the Win+X menu and all taskbar right-click menus share the colors and spacing of the Start page; submenus open next to their row
 - **Color themes** – five palettes for the taskbar, Start page and menus: `dark` (default), `oled`, `midnight`, `nord`, `light`; right-click the taskbar → Theme, or `theme=` in `settings.txt`
 - **Transparent bar** – see-through bar background with a blurred strip behind the icons and sliders for transparency (0–100 %) and blur strength (0–100) in the taskbar menu
+- **Style presets** – right-click the taskbar → Stil: `classic` (old look), `glass` (clear glass, light left pill) or `pills` (dark glass pills with gloss and rim); stored as `style=` in `settings.txt`
+- **Update check** – right-click the taskbar → “Nach Updates suchen” asks GitHub for the newest `luffy` release tag and shows a link to its release page if a newer one exists; checks in the background at start, at most once a day, and only links (no download)
 - **Tabs in the Start menu** – tabs at the top of the Start page group your pinned apps (everyday, games, work, …). Click a tab to switch, click `+` to add one, and fill it in the “Add apps” view: click an app to add it, click again to remove it. Right-click an app to pin it to this or another tab
 - **Keyboard** – Win opens the Start menu; Win+S search, Win+X power-user menu, Win+A quick settings, Win+T moves keyboard focus into the taskbar (arrow keys, Enter, context-menu key, Esc)
 - **Screen readers** – UI Automation provider: the taskbar is exposed as a toolbar whose buttons have names, descriptions and can be invoked (Narrator, NVDA)
@@ -138,6 +140,18 @@ Right-click the taskbar → **Theme** picks the colors of the taskbar, the Start
 | `light` | Light gray with dark text |
 
 Example: `theme=nord`. An unknown name keeps the default (`dark`).
+
+### Style
+
+Right-click the taskbar → **Style** picks a preset:
+
+| Value | Look |
+|---|---|
+| `classic` | The old look: two pills, no extras. The default, so old settings stay the same |
+| `glass` | Clear glass: lighter left pill around Start and Search, soft glowing rim |
+| `pills` | Dark glass pills with a glossy top highlight and a thin bright rim |
+
+`glass` and `pills` also draw three pills (Start + Search + Task view, apps, system), rounder icon tiles, a light rounded search field, and a running-app indicator (short line for the active app, dot for running apps). Picking a preset also sets theme, transparency, blur, darkness and length to match. The choice is stored as `style=` in `settings.txt`.
 
 ### Transparent bar
 

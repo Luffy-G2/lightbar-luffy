@@ -212,11 +212,13 @@ pub struct Settings {
     pub dock_dark: u8,
     /// Zuschlag der Dock-Länge je Seite in logischen Pixeln (0–80); Standard 20.
     pub dock_len: u8,
+    /// Stil-Vorlage (`style.rs`): klassisch, Glas oder dunkle Pillen.
+    pub style: crate::style::StylePreset,
 }
 
 // Usage-Anzeige standardmäßig aus: Sie liest lokale Logins und nutzt nicht
 // offiziell dokumentierte Schnittstellen – das soll man bewusst einschalten.
-const DEFAULTS: Settings = Settings { glow: GlowStyle::Aurora, mono_tray: false, clock_seconds: false, show_usage: false, usage_claude: true, usage_codex: true, start_logo: StartLogo::Orb, presentation: false, start_avatar: true, language: crate::i18n::LangSetting::Auto, input_lang: true, taskbar_search: false, week_numbers: false, bar_size: BarSize::Auto, clock_display: ClockDisplay::DateTime, clock_format: String::new(), bar_font: BarFont::SegoeVariable, clock_bold: false, theme: crate::theme::Theme::Dark, transparency: 0, blur: 40, dock_dark: 70, dock_len: 20 };
+const DEFAULTS: Settings = Settings { glow: GlowStyle::Aurora, mono_tray: false, clock_seconds: false, show_usage: false, usage_claude: true, usage_codex: true, start_logo: StartLogo::Orb, presentation: false, start_avatar: true, language: crate::i18n::LangSetting::Auto, input_lang: true, taskbar_search: false, week_numbers: false, bar_size: BarSize::Auto, clock_display: ClockDisplay::DateTime, clock_format: String::new(), bar_font: BarFont::SegoeVariable, clock_bold: false, theme: crate::theme::Theme::Dark, transparency: 0, blur: 40, dock_dark: 70, dock_len: 20, style: crate::style::StylePreset::Classic };
 
 static CURRENT: Mutex<Option<Settings>> = Mutex::new(None);
 /// Zeilen aus settings.txt, die diese Version nicht kennt. Beim Speichern
@@ -252,6 +254,7 @@ const KNOWN: &[&str] = &[
     "blur",
     "dock_dark",
     "dock_len",
+    "style",
     "transparent",
 ];
 
@@ -294,6 +297,8 @@ fn parse(text: &str) -> (Settings, Vec<String>) {
             "blur" => s.blur = v.parse::<i32>().unwrap_or(40).clamp(0, 100) as u8,
             "dock_dark" => s.dock_dark = v.parse::<i32>().unwrap_or(70).clamp(0, 100) as u8,
             "dock_len" => s.dock_len = v.parse::<i32>().unwrap_or(20).clamp(0, 80) as u8,
+            // Unbekannter Name: Standard (klassisch).
+            "style" => s.style = crate::style::StylePreset::parse(v).unwrap_or(crate::style::StylePreset::Classic),
             // Alte Ja/Nein-Einstellung (erste Fassung): an = 22 % durchsichtig.
             "transparent" if on => s.transparency = s.transparency.max(22),
             _ => {
@@ -311,7 +316,7 @@ fn parse(text: &str) -> (Settings, Vec<String>) {
 fn serialize(s: &Settings, extra: &[String]) -> String {
     let b = |v: bool| if v { "1" } else { "0" };
     let mut text = format!(
-        "glow={}\nmono_tray={}\nclock_seconds={}\nshow_usage={}\nusage_claude={}\nusage_codex={}\nstart_logo={}\npresentation={}\nstart_avatar={}\nlanguage={}\ninput_lang={}\ntaskbar_search={}\nweek_numbers={}\nbar_size={}\nclock_display={}\nclock_format={}\nbar_font={}\nclock_bold={}\ntheme={}\ntransparency={}\nblur={}\ndock_dark={}\ndock_len={}\n",
+        "glow={}\nmono_tray={}\nclock_seconds={}\nshow_usage={}\nusage_claude={}\nusage_codex={}\nstart_logo={}\npresentation={}\nstart_avatar={}\nlanguage={}\ninput_lang={}\ntaskbar_search={}\nweek_numbers={}\nbar_size={}\nclock_display={}\nclock_format={}\nbar_font={}\nclock_bold={}\ntheme={}\ntransparency={}\nblur={}\ndock_dark={}\ndock_len={}\nstyle={}\n",
         s.glow.key(),
         b(s.mono_tray),
         b(s.clock_seconds),
@@ -335,7 +340,8 @@ fn serialize(s: &Settings, extra: &[String]) -> String {
         s.transparency,
         s.blur,
         s.dock_dark,
-        s.dock_len
+        s.dock_len,
+        s.style.key()
     );
     for line in extra {
         text.push_str(line);
@@ -575,6 +581,23 @@ mod tests {
         assert_eq!((c.dock_dark, c.dock_len), (100, 0));
         let (c2, _) = parse("dock_len=250\n");
         assert_eq!(c2.dock_len, 80);
+    }
+
+    #[test]
+    fn style_round_trip_and_fallback() {
+        use crate::style::StylePreset;
+        let (s, extra) = parse("style=pills\n");
+        assert_eq!(s.style, StylePreset::DarkPills);
+        assert!(extra.is_empty());
+        let out = serialize(&s, &extra);
+        assert!(out.contains("style=pills\n"), "{out}");
+        let (s2, _) = parse(&out);
+        assert_eq!(s2.style, StylePreset::DarkPills);
+        // Ohne Zeile oder mit unbekanntem Namen: klassisch.
+        assert_eq!(parse("").0.style, StylePreset::Classic);
+        let (bad, extra) = parse("style=neon\n");
+        assert_eq!(bad.style, StylePreset::Classic);
+        assert!(extra.is_empty());
     }
 
     #[test]

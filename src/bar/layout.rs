@@ -153,18 +153,25 @@ pub(super) const BTN_MIN_W: i32 = 32;
 /// weicht die Leiste stufenweise aus: Tray-Icons wandern in den Überlauf,
 /// dann verschwindet die Usage-Anzeige, dann werden die Buttons schmaler und
 /// zuletzt fallen Buttons am Ende weg, statt sich mit dem Rest zu überlappen.
+#[cfg(test)]
 pub(super) fn layout(i: &LayoutInput) -> Layout {
+    layout_styled(i, crate::settings::get().style.pills())
+}
+
+/// Aufteilung passend zum Stil: `pills` = neuer Look (Lücke zwischen
+/// Start-Gruppe und App-Symbolen, damit drei Pillen Platz haben).
+pub(super) fn layout_styled(i: &LayoutInput, pills: bool) -> Layout {
     // Große Leiste auf kleinem Bildschirm: Passt nicht einmal der "…"-Knopf,
     // bekommen die Elemente normale Größe (die Leiste bleibt so dick).
     let big = matches!(i.size, BarSize::Large | BarSize::XLarge);
     if i.vertical {
-        let l = layout_vertical(i);
+        let l = layout_vertical_styled(i, pills);
         if big && l.tasks.len() < i.n_tasks && l.more.is_none() {
-            return layout_vertical(&LayoutInput { size: BarSize::Normal, ..*i });
+            return layout_vertical_styled(&LayoutInput { size: BarSize::Normal, ..*i }, pills);
         }
         return l;
     }
-    let l = layout_horizontal(i);
+    let l = layout_horizontal_styled(i, pills);
     if !cramped(&l, i) {
         return l;
     }
@@ -173,12 +180,12 @@ pub(super) fn layout(i: &LayoutInput) -> Layout {
     // (12-Stunden-Format, Wochentag, eigenes Format) nur das Standardmaß.
     let fallback = clock_fallback_w(&metrics(i.size));
     let i2 = LayoutInput { clock_w: i.clock_w.min(fallback), ..*i };
-    let l = if i.clock_w > fallback { layout_horizontal(&i2) } else { l };
+    let l = if i.clock_w > fallback { layout_horizontal_styled(&i2, pills) } else { l };
     if !big || !cramped(&l, &i2) {
         return l;
     }
     let normal = LayoutInput { size: BarSize::Normal, clock_w: i2.clock_w.min(clock_fallback_w(&metrics(BarSize::Normal))), ..*i };
-    let mut l = layout_horizontal(&normal);
+    let mut l = layout_horizontal_styled(&normal, pills);
     // Mittig in der dickeren Leiste; die Desktop-Ecke reicht über die ganze Höhe.
     let h = px(i.dpi, metrics(i.size).bar_h);
     let dy = (h - px(i.dpi, BAR_H)) / 2;
@@ -205,10 +212,13 @@ pub(super) fn cramped(l: &Layout, i: &LayoutInput) -> bool {
     (l.tasks.len() < i.n_tasks && l.more.is_none()) || left_end > right_start
 }
 
-/// Waagerechte Aufteilung.
-pub(super) fn layout_horizontal(i: &LayoutInput) -> Layout {
+/// Waagerechte Aufteilung; `pills` = neuer Stil (drei Pillen).
+pub(super) fn layout_horizontal_styled(i: &LayoutInput, pills: bool) -> Layout {
     let (w, dpi) = (i.width, i.dpi);
     let gap = px(dpi, BTN_GAP);
+    // Neuer Stil: etwas mehr Abstand zwischen Start-Gruppe und Apps, damit
+    // die linke Pille und die App-Pille getrennt sichtbar sind.
+    let group_gap = if pills { px(dpi, 10) } else { 0 };
     let m = metrics(i.size);
     let h = px(dpi, m.bar_h);
     let top = (h - px(dpi, m.btn_h)) / 2;
@@ -263,7 +273,7 @@ pub(super) fn layout_horizontal(i: &LayoutInput) -> Layout {
         let s = search_w(mode, bw);
         (if s > 0 { s + gap } else { 0 }) + if tv { bw + gap } else { 0 }
     };
-    let need = |mode: u32, tv: bool, bw: i32| count * bw + (count - 1) * gap + extra(mode, tv, bw);
+    let need = |mode: u32, tv: bool, bw: i32| count * bw + (count - 1) * gap + extra(mode, tv, bw) + group_gap;
     let room = |usage: bool, kbd: bool, shown: usize| right_start(kbd, shown) - left_end(usage) - 2 * gap;
     let (mut usage, mut shown, mut bw, mut search, mut task_view) = (i.primary && i.usage, n_tray, px(dpi, m.btn_w), i.search, i.task_view);
     let mut kbd = i.primary && i.kbd;
@@ -279,7 +289,7 @@ pub(super) fn layout_horizontal(i: &LayoutInput) -> Layout {
         } else if search >= 2 {
             search = 1; // Suchfeld wird zum Symbol.
         } else if bw > min_bw {
-            bw = ((room(usage, kbd, shown) - extra(search, task_view, bw) + gap) / count - gap).clamp(min_bw, bw - 1);
+            bw = ((room(usage, kbd, shown) - extra(search, task_view, bw) - group_gap + gap) / count - gap).clamp(min_bw, bw - 1);
         } else if task_view {
             task_view = false;
         } else if search > 0 {
@@ -297,7 +307,7 @@ pub(super) fn layout_horizontal(i: &LayoutInput) -> Layout {
     // nie über die Elemente links und rechts hinaus.
     let lo = left_end(usage) + gap;
     let hi = right_start(kbd, shown) - gap;
-    let fixed = extra(search, task_view, bw);
+    let fixed = extra(search, task_view, bw) + group_gap;
     let fit = (((hi - lo - fixed + gap) / (bw + gap)).max(1) as usize).min(count as usize);
     let total = (count * bw + (count - 1) * gap).min(fit as i32 * (bw + gap) - gap) + fixed;
     let mut x = if i.align_left { lo } else { ((w - total) / 2).clamp(lo, (hi - total).max(lo)) };
@@ -309,6 +319,16 @@ pub(super) fn layout_horizontal(i: &LayoutInput) -> Layout {
     let start = next(bw);
     let search_r = if search > 0 { next(search_w(search, bw)) } else { empty };
     let taskview = if task_view { next(bw) } else { empty };
+    if group_gap > 0 {
+        x += group_gap;
+    }
+    // Neuer Stil: die Lücke vor den Apps ist verbraucht; der nächste Knopf
+    // beginnt danach.
+    let mut next = |width: i32| {
+        let r = RECT { left: x, top, right: x + width, bottom };
+        x += width + gap;
+        r
+    };
     // Passen nicht alle, wird der letzte Platz zum "…"-Knopf für den Rest.
     let overflow = fit - 1 < i.n_tasks && fit >= 2;
     let n_shown = if overflow { fit - 2 } else { (fit - 1).min(i.n_tasks) };
@@ -335,9 +355,11 @@ pub(super) fn layout_horizontal(i: &LayoutInput) -> Layout {
 /// "Desktop anzeigen". Bei Platzmangel wie waagerecht: Tray-Icons in den
 /// Überlauf, flachere Buttons, "…"-Knopf. Die Usage-Anzeige passt nicht in
 /// eine Spalte und entfällt.
-pub(super) fn layout_vertical(i: &LayoutInput) -> Layout {
+/// Senkrechte Aufteilung; `pills` = neuer Stil (drei Pillen).
+pub(super) fn layout_vertical_styled(i: &LayoutInput, pills: bool) -> Layout {
     let (w, len, dpi) = (i.width, i.length, i.dpi);
     let gap = px(dpi, BTN_GAP);
+    let group_gap = if pills { px(dpi, 10) } else { 0 };
     let m = metrics(i.size);
     let margin = px(dpi, 4);
     let (left, right) = (margin, w - margin);
@@ -361,7 +383,7 @@ pub(super) fn layout_vertical(i: &LayoutInput) -> Layout {
     // Start, dann Suche (als Symbol) und Aufgabenansicht, wenn eingeschaltet.
     // Bleibt für die Apps nicht einmal der "…"-Knopf, fallen erst die
     // Aufgabenansicht, dann die Suche weg (Apps gehen vor).
-    let need = |count: i32, bh: i32| count * bh + (count - 1) * gap;
+    let need = |count: i32, bh: i32| count * bh + (count - 1) * gap + group_gap;
     let room = |shown: usize| tray_top(shown) - top_end - 2 * gap;
     let (mut srch, mut tv) = (i.search > 0, i.task_view);
     let (shown, bh, fit, fixed) = loop {
@@ -376,7 +398,7 @@ pub(super) fn layout_vertical(i: &LayoutInput) -> Layout {
                 break;
             }
         }
-        let fit = (((tray_top(shown) - gap - (top_end + gap) + gap) / (bh + gap)).max(1) as usize).min(count as usize);
+        let fit = (((tray_top(shown) - gap - (top_end + gap) + gap - group_gap) / (bh + gap)).max(1) as usize).min(count as usize);
         if i.n_tasks > 0 && fit < 2 + fixed as usize && (tv || srch) {
             if tv {
                 tv = false;
@@ -401,6 +423,15 @@ pub(super) fn layout_vertical(i: &LayoutInput) -> Layout {
     let start = next();
     let search = if srch { next() } else { empty };
     let taskview = if tv { next() } else { empty };
+    if group_gap > 0 {
+        y += group_gap;
+    }
+    // Neuer Stil: die Lücke vor den Apps ist verbraucht.
+    let mut next = || {
+        let r = row(y, bh);
+        y += bh + gap;
+        r
+    };
     // Plätze für Apps nach Start, Suche und Aufgabenansicht.
     let avail = fit.saturating_sub(1 + fixed as usize);
     let overflow = avail < i.n_tasks && avail >= 1;
@@ -450,7 +481,7 @@ pub(super) unsafe fn current_layout(hwnd: HWND) -> Option<(Layout, Vec<(usize, H
     let settings = crate::settings::get();
     let vertical = crate::display::edge().vertical();
     let size = settings.bar_size.resolve(crate::display::small_buttons());
-    let l = layout(&LayoutInput {
+    let l = layout_styled(&LayoutInput {
         width: rc.right,
         vertical,
         length: rc.bottom,
@@ -471,7 +502,7 @@ pub(super) unsafe fn current_layout(hwnd: HWND) -> Option<(Layout, Vec<(usize, H
         task_view: primary && crate::display::task_view_button(),
         clock_w: crate::clockfmt::width(&clock_spec(&settings, vertical), &clock_font(&settings, size), dpi) + 2 * CLOCK_PAD,
         dock: dock_pad_logical(&settings),
-    });
+    }, settings.style.pills());
     if primary {
         tray::set_shown(l.tray.len());
         tray.truncate(l.tray.len());
@@ -530,7 +561,21 @@ pub(super) unsafe fn hit_at(hwnd: HWND, x: i32, y: i32) -> Hit {
 /// und der Systembereich (Tray, Eingabesprache, Status, Uhr). Beide sind etwas
 /// länger als ihr Inhalt und haben eine Mindestbreite – auch ohne App-Symbole
 /// bleibt so eine sichtbare Pille.
+#[cfg(test)]
 pub(super) fn dock_rects(l: &Layout, dpi: u32, bar_w: i32, bar_h: i32, vertical: bool, dock_len: u8) -> Vec<RECT> {
+    dock_rects_styled(l, dpi, bar_w, bar_h, vertical, dock_len, crate::style::StylePreset::Classic)
+}
+
+/// Pillen passend zum Stil: klassisch zwei (Symbolgruppe, Systembereich), bei
+/// den Stil-Vorlagen drei (Start + Suche, App-Symbole, Systembereich).
+pub(super) fn dock_rects_styled(l: &Layout, dpi: u32, bar_w: i32, bar_h: i32, vertical: bool, dock_len: u8, style: crate::style::StylePreset) -> Vec<RECT> {
+    if style.pills() {
+        return styled_dock_rects(l, dpi, bar_w, bar_h, vertical, dock_len);
+    }
+    classic_dock_rects(l, dpi, bar_w, bar_h, vertical, dock_len)
+}
+
+fn classic_dock_rects(l: &Layout, dpi: u32, bar_w: i32, bar_h: i32, vertical: bool, dock_len: u8) -> Vec<RECT> {
     // Lange Achse: waagerechte Leiste = x, senkrechte Leiste = y.
     let (long_pad, short_pad) = (px(dpi, dock_len as i32), px(dpi, 5));
     let mut out = Vec::new();
@@ -617,4 +662,134 @@ pub(super) fn icon_cluster(l: &Layout) -> Option<RECT> {
     out
 }
 
+/// Rechteck um Start, Suche und Aufgabenansicht (linke Pille der Presets).
+pub(super) fn start_cluster(l: &Layout) -> Option<RECT> {
+    let mut out: Option<RECT> = None;
+    for r in [&l.start, &l.search, &l.taskview] {
+        if r.right > r.left && r.bottom > r.top {
+            out = Some(match out {
+                None => *r,
+                Some(u) => RECT { left: u.left.min(r.left), top: u.top.min(r.top), right: u.right.max(r.right), bottom: u.bottom.max(r.bottom) },
+            });
+        }
+    }
+    out
+}
+
+/// Rechteck um die App-Symbole und den „…“-Knopf; `None` ohne Apps.
+pub(super) fn app_cluster(l: &Layout) -> Option<RECT> {
+    let mut out: Option<RECT> = None;
+    let mut add = |r: &RECT| {
+        if r.right > r.left && r.bottom > r.top {
+            out = Some(match out {
+                None => *r,
+                Some(u) => RECT { left: u.left.min(r.left), top: u.top.min(r.top), right: u.right.max(r.right), bottom: u.bottom.max(r.bottom) },
+            });
+        }
+    };
+    for t in &l.tasks {
+        add(t);
+    }
+    if let Some(m) = &l.more {
+        add(m);
+    }
+    out
+}
+
+/// Drei Pillen für die Stil-Vorlagen: Start + Suche, App-Symbole,
+/// Systembereich. Benachbarte Pillen bekommen eine kleine Lücke, damit sie
+/// auch bei wenig Abstand getrennt aussehen.
+fn styled_dock_rects(l: &Layout, dpi: u32, bar_w: i32, bar_h: i32, vertical: bool, dock_len: u8) -> Vec<RECT> {
+    let (long_pad, short_pad) = (px(dpi, dock_len as i32), px(dpi, 5));
+    let mut clusters: Vec<(RECT, i32)> = Vec::new();
+    match (start_cluster(l), app_cluster(l)) {
+        (Some(a), Some(b)) => {
+            clusters.push((a, px(dpi, 150)));
+            clusters.push((b, px(dpi, 96)));
+        }
+        (Some(a), None) => clusters.push((a, px(dpi, 150))),
+        (None, Some(b)) => clusters.push((b, px(dpi, 96))),
+        (None, None) => {}
+    }
+    if let Some(s) = system_cluster(l) {
+        clusters.push((s, px(dpi, 220)));
+    }
+    let mut out: Vec<RECT> = Vec::new();
+    for (bbox, min_long) in clusters {
+        let mut r = if vertical {
+            let t = RECT { left: bbox.top, top: bbox.left, right: bbox.bottom, bottom: bbox.right };
+            let g = glass::grow_pill(t, long_pad, short_pad, min_long);
+            RECT { left: g.top, top: g.left, right: g.bottom, bottom: g.right }
+        } else {
+            glass::grow_pill(bbox, long_pad, short_pad, min_long)
+        };
+        if vertical {
+            r.top = r.top.max(0);
+            r.bottom = r.bottom.min(bar_h);
+        } else {
+            r.left = r.left.max(0);
+            r.right = r.right.min(bar_w);
+        }
+        out.push(r);
+    }
+    let gap = px(dpi, 6);
+    for n in 1..out.len() {
+        let (prev_end, cur_start) = if vertical { (out[n - 1].bottom, out[n].top) } else { (out[n - 1].right, out[n].left) };
+        if prev_end + gap > cur_start {
+            let a = (((prev_end + cur_start) / 2) - gap / 2).max(0);
+            if vertical {
+                out[n - 1].bottom = a;
+                out[n].top = out[n].top.max(a + gap);
+            } else {
+                out[n - 1].right = a;
+                out[n].left = out[n].left.max(a + gap);
+            }
+        }
+    }
+    out.retain(|r| (r.right - r.left) > 8 && (r.bottom - r.top) > 8);
+    out
+}
+
 // --------------------------------------------------------------- WndProc
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(dpi: u32, width: i32) -> LayoutInput {
+        let m = metrics(BarSize::Normal);
+        LayoutInput { width, vertical: false, length: px(dpi, m.bar_h), dpi, n_tasks: 5, n_tray: 3, hidden_tray: false, battery: true, kbd: true, primary: true, usage: false, align_left: false, size: BarSize::Normal, desktop_corner: false, search: 2, task_view: true, clock_w: 90, dock: 20 }
+    }
+
+    #[test]
+    fn styled_pills_are_three_and_do_not_touch() {
+        use crate::style::StylePreset;
+        let dpi = 96;
+        let l = layout_styled(&input(dpi, 1920), true);
+        let docks = dock_rects_styled(&l, dpi, 1920, l.desktop.bottom, false, 20, StylePreset::DarkPills);
+        assert_eq!(docks.len(), 3, "linke Pille, App-Pille, System-Pille");
+        for n in 1..docks.len() {
+            assert!(docks[n - 1].right + px(dpi, 6) <= docks[n].left, "Lücke zwischen Pille {n} und {}", n - 1);
+        }
+        let left = start_cluster(&l).unwrap();
+        let apps = app_cluster(&l).unwrap();
+        let sys = system_cluster(&l).unwrap();
+        for (pill, c) in [(&docks[0], &left), (&docks[1], &apps), (&docks[2], &sys)] {
+            assert!(pill.left <= c.left && pill.right >= c.right, "Pille deckt ihren Inhalt: {}..{} / {}..{}", pill.left, pill.right, c.left, c.right);
+        }
+        // Klassisch bleibt bei zwei Pillen.
+        let lc = layout_styled(&input(dpi, 1920), false);
+        assert_eq!(dock_rects(&lc, dpi, 1920, lc.desktop.bottom, false, 20).len(), 2);
+    }
+
+    #[test]
+    fn styled_layout_makes_room_between_start_group_and_apps() {
+        let dpi = 96;
+        let a = layout_styled(&input(dpi, 1920), false);
+        let b = layout_styled(&input(dpi, 1920), true);
+        // Start und Apps rücken im neuen Stil weiter auseinander.
+        let gap_a = a.tasks[0].left - a.taskview.right;
+        let gap_b = b.tasks[0].left - b.taskview.right;
+        assert!(gap_b >= gap_a + px(dpi, 10), "Abstand {gap_a} → {gap_b}");
+    }
+}

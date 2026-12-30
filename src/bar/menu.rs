@@ -134,6 +134,18 @@ pub(super) const ID_TRANSPARENCY: usize = 30;
 pub(super) const ID_BLUR: usize = 31;
 pub(super) const ID_DOCK_DARK: usize = 32;
 pub(super) const ID_DOCK_LEN: usize = 33;
+/// Menü-IDs der Stil-Vorlagen (Index in `StylePreset::ALL`) und der Update-Prüfung.
+pub(super) const ID_STYLE: usize = 140;
+pub(super) const ID_UPDATE: usize = 150;
+
+pub(super) fn style_label(p: crate::style::StylePreset) -> &'static str {
+    use crate::style::StylePreset;
+    match p {
+        StylePreset::Classic => t!("Klassisch", "Classic"),
+        StylePreset::Glass => t!("Glas", "Glass"),
+        StylePreset::DarkPills => t!("Dunkle Pillen", "Dark pills"),
+    }
+}
 
 pub(super) fn theme_label(t: crate::theme::Theme) -> &'static str {
     use crate::theme::Theme;
@@ -164,6 +176,16 @@ pub(super) unsafe fn bar_menu(hwnd: HWND) {
     screens.push(Item::Check(19, t!("Auf weiteren Bildschirmen anzeigen", "Show on additional displays"), crate::display::new_monitors()));
     let secondary = hwnd != self::hwnd();
     let last = if secondary { Item::Cmd(20, t!("Auf diesem Bildschirm ausblenden", "Hide on this display")) } else { Item::Cmd(3, t!("Lightbar beenden", "Quit Lightbar")) };
+    // Update-Prüfung: neuer luffy-Tag -> anklickbarer Link, sonst Hinweis.
+    let update_state = crate::update::state();
+    let update_label: String = match &update_state {
+        crate::update::State::Newer { tag, .. } => tf!("Update verfügbar: {}", "Update available: {}", tag),
+        crate::update::State::Checking => t!("Update-Prüfung läuft …", "Checking for updates …").to_string(),
+        crate::update::State::Current(tag) => tf!("Lightbar ist aktuell ({})", "Lightbar is up to date ({})", tag),
+        crate::update::State::Unknown | crate::update::State::Failed => t!("Nach Updates suchen", "Check for updates").to_string(),
+    };
+    let update_clickable = matches!(update_state, crate::update::State::Newer { .. } | crate::update::State::Unknown | crate::update::State::Failed);
+    let update_item = if update_clickable { Item::Cmd(ID_UPDATE, &update_label) } else { Item::Label(&update_label) };
     // Vorschau: beim Ziehen am Regler ändert sich die Leiste sofort.
     let live = |id: usize, v: u8| match id {
         ID_TRANSPARENCY => preview_transparency(v),
@@ -203,6 +225,10 @@ pub(super) unsafe fn bar_menu(hwnd: HWND) {
                 t!("Farbsatz", "Theme"),
                 crate::theme::Theme::ALL.iter().enumerate().map(|(n, &th)| Item::Check(ID_THEME + n, theme_label(th), s.theme == th)).collect(),
             ),
+            Item::Sub(
+                t!("Stil", "Style"),
+                crate::style::StylePreset::ALL.iter().enumerate().map(|(n, &p)| Item::Check(ID_STYLE + n, style_label(p), s.style == p)).collect(),
+            ),
             // Abschnitt: durchsichtige Leiste und ihre Glas-Pillen ("Docks").
             Item::Sep,
             Item::Sub(
@@ -237,6 +263,8 @@ pub(super) unsafe fn bar_menu(hwnd: HWND) {
                     Item::Check(27, "English", s.language == LangSetting::En),
                 ],
             ),
+            Item::Sep,
+            update_item,
             Item::Sep,
             last,
         ],
@@ -312,6 +340,16 @@ pub(super) unsafe fn bar_menu(hwnd: HWND) {
             crate::settings::update(|s| s.theme = th);
             apply_style(false);
         }
+        n if (ID_STYLE..ID_STYLE + crate::style::StylePreset::ALL.len()).contains(&n) => {
+            let p = crate::style::StylePreset::ALL[n - ID_STYLE];
+            crate::style::apply(p);
+            glass::invalidate_behind();
+            apply_style(false);
+        }
+        ID_UPDATE => match crate::update::state() {
+            crate::update::State::Newer { url, .. } => shell_open(&url, "", SW_SHOWNORMAL),
+            _ => crate::update::refresh(),
+        },
         n if style_item(n) => {}
         16 => crate::settings::update(|s| s.start_logo = StartLogo::Orb),
         17 => crate::settings::update(|s| s.start_logo = StartLogo::Windows),

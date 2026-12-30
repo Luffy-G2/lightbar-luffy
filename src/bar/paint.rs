@@ -508,6 +508,8 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     let kbd = with(|s| s.kbd.clone()).flatten();
     let settings = crate::settings::get();
     let mono_on = settings.mono_tray;
+    let style = settings.style;
+    let pills = style.pills();
     let body = |dc: HDC, w: i32, h: i32| {
         let rc = RECT { left: 0, top: 0, right: w, bottom: h };
         fill(dc, &rc, pal().bg);
@@ -515,7 +517,8 @@ pub(super) unsafe fn paint(hwnd: HWND) {
         fill(dc, &inner_edge(edge, w, h, px(dpi, 1).max(1)), pal().border);
 
         let battery = status.as_ref().and_then(|s| s.battery);
-        let radius = px(dpi, 6);
+        // Stil-Vorlagen: rundere Symbol-Kacheln; klassisch wie bisher.
+        let radius = if pills { (px(dpi, m.btn_h) / 4).max(px(dpi, 6)) } else { px(dpi, 6) };
         let hover_bg = |dc: HDC, r: &RECT, k: f32| {
             if k > 0.01 {
                 round(dc, r, mix(pal().bg, pal().hover, k), radius);
@@ -530,7 +533,9 @@ pub(super) unsafe fn paint(hwnd: HWND) {
             let line = DT_VCENTER | DT_SINGLELINE;
             if l.search_mode == 2 {
                 let field = RECT { top: r.top + px(dpi, 4), bottom: r.bottom - px(dpi, 4), ..r };
-                round(dc, &field, mix(pal().field, pal().hover, hv("search")), (field.bottom - field.top) / 2);
+                // Stil-Vorlagen: helles, rundes Suchfeld in der linken Pille.
+                let field_bg = if pills { mix(pal().bg, pal().text, 0.12) } else { pal().field };
+                round(dc, &field, mix(field_bg, pal().hover, hv("search")), (field.bottom - field.top) / 2);
                 text(dc, "\u{E721}", &RECT { left: field.left + px(dpi, 12), right: field.left + px(dpi, 32), ..field }, icons, pal().dim, DT_CENTER | line);
                 text(dc, t!("Suchen", "Search"), &RECT { left: field.left + px(dpi, 38), ..field }, font, pal().dim, DT_LEFT | line | DT_END_ELLIPSIS);
             } else {
@@ -621,19 +626,35 @@ pub(super) unsafe fn paint(hwnd: HWND) {
             }
             let iw = anim_ind.round() as i32;
             if iw >= 1 {
-                let ih = px(dpi, 3).max(2);
                 let cx = (r.left + r.right) / 2;
-                let ind = RECT { left: cx - iw / 2, top: r.bottom - ih - 1, right: cx + iw - iw / 2, bottom: r.bottom - 1 };
-                if windows.len() > 1 && !active && iw <= px(dpi, 8) {
-                    // Mehrere Fenster: zwei kurze Striche statt einem.
-                    let seg = px(dpi, 4).max(2);
-                    let gap = px(dpi, 3).max(2);
-                    let left = RECT { left: cx - seg - gap / 2, right: cx - gap / 2, ..ind };
-                    let right = RECT { left: cx + gap - gap / 2, right: cx + gap - gap / 2 + seg, ..ind };
-                    round(dc, &left, pal().dim, ih);
-                    round(dc, &right, pal().dim, ih);
+                if pills {
+                    // Stil-Vorlagen: aktive App = kurzer Strich, laufende App = Punkt
+                    // (mehrere Fenster: etwas größerer Punkt).
+                    let bottom = r.bottom - 1;
+                    if active {
+                        let w = px(dpi, 18).min(iw.max(px(dpi, 14))).max(px(dpi, 8));
+                        let ih = px(dpi, 2).max(2);
+                        let ind = RECT { left: cx - w / 2, top: bottom - ih, right: cx - w / 2 + w, bottom };
+                        round(dc, &ind, accent(), ih);
+                    } else {
+                        let d = px(dpi, if windows.len() > 1 { 5 } else { 4 }).max(2);
+                        let dot = RECT { left: cx - d / 2, top: bottom - d, right: cx - d / 2 + d, bottom };
+                        round(dc, &dot, if windows.len() > 1 { pal().sub } else { pal().dim }, d);
+                    }
                 } else {
-                    round(dc, &ind, if active { accent() } else { pal().dim }, ih);
+                    let ih = px(dpi, 3).max(2);
+                    let ind = RECT { left: cx - iw / 2, top: r.bottom - ih - 1, right: cx + iw - iw / 2, bottom: r.bottom - 1 };
+                    if windows.len() > 1 && !active && iw <= px(dpi, 8) {
+                        // Mehrere Fenster: zwei kurze Striche statt einem.
+                        let seg = px(dpi, 4).max(2);
+                        let gap = px(dpi, 3).max(2);
+                        let left = RECT { left: cx - seg - gap / 2, right: cx - gap / 2, ..ind };
+                        let right = RECT { left: cx + gap - gap / 2, right: cx + gap - gap / 2 + seg, ..ind };
+                        round(dc, &left, pal().dim, ih);
+                        round(dc, &right, pal().dim, ih);
+                    } else {
+                        round(dc, &ind, if active { accent() } else { pal().dim }, ih);
+                    }
                 }
             }
         }
@@ -731,8 +752,19 @@ pub(super) unsafe fn paint(hwnd: HWND) {
         let len = if pl != 255 { pl } else { settings.dock_len };
         let mut crc: RECT = zeroed();
         GetClientRect(hwnd, &mut crc);
-        let docks = dock_rects(&l, dpi, crc.right, crc.bottom, vertical, len);
-        glass::paint_layered(hwnd, pal().bg, alpha, radius, &docks, dock, body);
+        let docks = dock_rects_styled(&l, dpi, crc.right, crc.bottom, vertical, len, style);
+        // Extras der Stil-Vorlagen: Glanz oben, heller Rand, linke Pille heller
+        // (nur beim Glas-Aussehen).
+        let fx: Vec<glass::PillFx> = if pills {
+            docks
+                .iter()
+                .enumerate()
+                .map(|(n, _)| glass::PillFx { gloss: style.gloss(), rim: style.rim(), light: if n == 0 { style.light_left() } else { 0 } })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        glass::paint_layered(hwnd, pal().bg, alpha, radius, &docks, dock, &fx, body);
     } else {
         paint_buffered(hwnd, body);
     }

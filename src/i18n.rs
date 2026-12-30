@@ -173,8 +173,10 @@ mod tests {
         ("shell.rs", include_str!("shell.rs")),
         ("start.rs", include_str!("start.rs")),
         ("status.rs", include_str!("status.rs")),
+        ("style.rs", include_str!("style.rs")),
         ("tray.rs", include_str!("tray.rs")),
         ("uia.rs", include_str!("uia.rs")),
+        ("update.rs", include_str!("update.rs")),
         ("usage.rs", include_str!("usage.rs")),
         ("watchdog.rs", include_str!("watchdog.rs")),
     ];

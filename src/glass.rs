@@ -21,6 +21,15 @@ const BLUR_MAX_RADIUS: i32 = 60;
 /// Größter Zuschlag der Dock-Länge je Seite in logischen Pixeln.
 pub const DOCK_MAX_LEN: u8 = 80;
 
+/// Extras einer Pille für die Stil-Vorlagen (0..255, 0 = nichts).
+/// `gloss` = Glanz oben, `rim` = heller Rand innen, `light` = Aufhellung.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct PillFx {
+    pub gloss: u8,
+    pub rim: u8,
+    pub light: u8,
+}
+
 /// Radius des Weichzeichners für eine Stärke in Prozent (0 = scharf).
 /// 40 % → 24 px, 100 % → 60 px.
 pub fn blur_radius(pct: u8) -> i32 {
@@ -111,6 +120,16 @@ fn round_mask(x: i32, y: i32, r: &RECT, rad: i32) -> u32 {
     let t = rad as f64 - (dx * dx + dy * dy).sqrt();
     let m = ((t + 0.5) / 2.0).clamp(0.0, 1.0);
     (m * 255.0) as u32
+}
+
+/// Abstand eines Pixels innerhalb eines abgerundeten Rechtecks (Pille) zum
+/// Rand: positiv innen, 0 am Rand, negativ außen.
+fn round_dist(x: i32, y: i32, r: &RECT, rad: i32) -> f64 {
+    let rad = rad.max(1);
+    let cx = x.clamp(r.left + rad, (r.right - 1 - rad).max(r.left + rad));
+    let cy = y.clamp(r.top + rad, (r.bottom - 1 - rad).max(r.top + rad));
+    let (dx, dy) = ((x - cx) as f64, (y - cy) as f64);
+    rad as f64 - (dx * dx + dy * dy).sqrt()
 }
 
 // ------------------------------------------------------------------ Masken
@@ -299,7 +318,7 @@ unsafe fn capture_blurred(hwnd: HWND, w: i32, h: i32, left: i32, top: i32, radiu
 /// `blur_rects` (Pillen, Kundenkoordinaten) wird der Bildschirm dahinter
 /// aufgenommen und weichgezeichnet; außerhalb sieht man den Desktop scharf
 /// durch. `dock` (0..255) ist der dunkle Schleier über den Flächen in den Pillen.
-pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, blur_rects: &[RECT], dock: u8, f: impl FnOnce(HDC, i32, i32)) {
+pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, blur_rects: &[RECT], dock: u8, fx: &[PillFx], f: impl FnOnce(HDC, i32, i32)) {
     let mut ps: PAINTSTRUCT = zeroed();
     let hdc = BeginPaint(hwnd, &mut ps);
     let mut rc: RECT = zeroed();
@@ -349,6 +368,7 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, b
     let behind = if alpha < 255 && !blur_rects.is_empty() { behind_for(hwnd, w, h, radius) } else { None };
     let mask = behind.as_ref().map(|_| mask_for(w, h, blur_rects));
     let dock_alpha = dock as u32;
+    let fx_on = fx.iter().any(|e| e.gloss > 0 || e.rim > 0 || e.light > 0);
     for (i, p) in buf.iter_mut().enumerate() {
         let c = *p & 0x00ff_ffff;
         let b = (c & 0xff) as i32;
@@ -394,6 +414,47 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, b
             pg = pg * keep / 255 + (g0 as u32) * d / 255;
             pr = pr * keep / 255 + (r0 as u32) * d / 255;
             a_out = d + keep * a_out / 255;
+        }
+        // Extras der Stil-Vorlagen: Aufhellung, Glanz oben und heller Rand,
+        // nur über den Flächen (nicht über Symbolen und Text).
+        if fx_on && m > 0 && a < 255 {
+            let x = (i % w as usize) as i32;
+            let y = (i / w as usize) as i32;
+            let hit = blur_rects.iter().enumerate().find(|(_, r)| x >= r.left - 1 && x <= r.right && y >= r.top - 1 && y <= r.bottom);
+            if let Some((n, rect)) = hit {
+                if let Some(e) = fx.get(n) {
+                    let rad = ((rect.bottom - rect.top).min(rect.right - rect.left) / 2).max(1);
+                    let d = round_dist(x, y, rect, rad);
+                    if d >= -1.0 {
+                        let cover = m as f32 / 255.0;
+                        let h = (rect.bottom - rect.top).max(1) as f32;
+                        let mut k = 0.0f32;
+                        if e.light > 0 {
+                            k += (e.light as f32 / 255.0) * cover;
+                        }
+                        if e.gloss > 0 {
+                            // Oberes Drittel: hell, nach unten weich ausblendend.
+                            let u = (y - rect.top) as f32 / h;
+                            let g = (1.0 - u / 0.55).clamp(0.0, 1.0).powf(1.6);
+                            k += (e.gloss as f32 / 255.0) * g * cover;
+                        }
+                        if e.rim > 0 {
+                            // Dünner heller Rand innen; oben stärker als unten.
+                            let edge = if (y - rect.top) * 2 < rect.bottom - rect.top { 1.0 } else { 0.55 };
+                            let r = ((1.8 - d) / 1.8).clamp(0.0, 1.0) as f32;
+                            k += (e.rim as f32 / 255.0) * r * edge * cover;
+                        }
+                        let k = k.clamp(0.0, 1.0);
+                        if k > 0.001 {
+                            let kf = (k * 255.0).round() as i64;
+                            let whiten = |c: u32| -> u32 { (c as i64 + (a_out as i64 - c as i64) * kf / 255).clamp(0, 255) as u32 };
+                            pb = whiten(pb);
+                            pg = whiten(pg);
+                            pr = whiten(pr);
+                        }
+                    }
+                }
+            }
         }
         *p = pb.min(255) | pg.min(255) << 8 | pr.min(255) << 16 | a_out.min(255) << 24;
     }
@@ -454,6 +515,17 @@ mod tests {
         // Ecke oben links liegt außerhalb der Pille, Mitte des linken Bogens innen.
         assert_eq!(round_mask(11, 11, &r, rad), 0);
         assert!(round_mask(20, 30, &r, rad) > 0);
+    }
+
+    #[test]
+    fn round_dist_is_positive_inside() {
+        let r = RECT { left: 10, top: 10, right: 110, bottom: 50 };
+        let rad = 20;
+        assert!(round_dist(60, 30, &r, rad) > 19.0);
+        assert!(round_dist(60, 10, &r, rad).abs() < 0.5, "Rand oben");
+        assert!(round_dist(5, 30, &r, rad) < 0.0, "außerhalb");
+        // Ecke: weiter außen als an der Kante.
+        assert!(round_dist(11, 11, &r, rad) < 0.0);
     }
 
     #[test]

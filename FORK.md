@@ -233,6 +233,24 @@ key `transparent=1` is read as 22 %.
   screen. Safe to remove if you do not want it.
 - README updated: fork name, tabs, recent files, menu style, `--menu-test`.
 
+### 10. Style presets and update check (`src/style.rs`, `src/update.rs`)
+
+- `style=` in `settings.txt` or **Style** in the bar menu picks a look:
+  - `classic` (default): the old look, two pills, nothing changes.
+  - `glass`: clear glass, lighter left pill, soft glow rim.
+  - `pills`: dark glass pills, glossy top highlight, thin bright rim.
+- `glass` and `pills` draw three pills (Start + Search + Task view / apps /
+  system), rounder icon tiles, a light search field, and a running-app
+  indicator (short line for the active app, dot for running apps). They also set
+  theme, transparency, blur, darkness and length to fit the look.
+- `src/glass.rs`: `PillFx` adds gloss, rim and a light left pill in the pixel
+  loop; with no effects the picture is the same as before.
+- Update check: **Check for updates** in the bar menu asks GitHub for the
+  newest `-luffy.` tag. A newer tag shows **Update available: v…** and opens the
+  release page in the browser (source only, no download). It runs in the
+  background at start, at most once a day, with WinHTTP and no new crate.
+  `FORK_TAG` in `src/update.rs` is bumped on each fork release.
+
 ## Files changed
 
 | File | Change |
@@ -252,7 +270,14 @@ key `transparent=1` is read as 22 %.
 | `src/bar/monitors.rs` | Monitors, docking, work area, auto-hide (split out of `bar.rs`) |
 | `src/bar/paint.rs` | GDI drawing, glass/dock preview sliders and `paint` (split out of `bar.rs`) |
 | `src/destlist.rs` | `recent_paths`, `filetime_to_system`, `is_file_path` |
-| `src/main.rs` | `--menu-test` branch |
+| `src/main.rs` | `--menu-test` branch; starts the update check; declares `style` and `update` modules |
+| `src/style.rs` | Style presets (`classic`, `glass`, `pills`), values and tests |
+| `src/update.rs` | GitHub release check (WinHTTP), tag parsing and tests |
+| `src/settings.rs` | `style=` setting |
+| `src/glass.rs` | `PillFx` gloss, rim and light left pill |
+| `src/bar/layout.rs` | Three-pill layout for the new styles (`dock_rects_styled`) |
+| `src/bar/paint.rs` | Round tiles, search field, running indicators, pill effects |
+| `src/bar/menu.rs` | Style submenu and update check entry |
 | `Cargo.toml` | `Win32_UI_Controls` feature |
 | `README.md` | Fork name and new features |
 | `FORK.md` | This file |
@@ -268,7 +293,7 @@ target\release\lightbar.exe --install
 `--install` copies the exe to `%LOCALAPPDATA%\Programs\Lightbar`, creates the task
 "Lightbar", closes a running instance and starts the new one.
 
-At the time of writing: 195 tests pass, 4 ignored.
+At the time of writing: 209 tests pass, 4 ignored.
 
 ## How this fork was checked
 

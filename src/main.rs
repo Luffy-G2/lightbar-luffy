@@ -31,10 +31,12 @@ mod shell;
 mod start;
 mod taskband;
 mod status;
+mod style;
 mod theme;
 mod tooltip;
 mod tray;
 mod uia;
+mod update;
 mod usage;
 mod util;
 mod watchdog;
@@ -241,6 +243,7 @@ fn main() {
         calendar::create(inst);
         tray::create_overflow(inst);
         keyhook::spawn();
+        update::kick();
         shell::takeover();
         bar::schedule_rehide();
 
