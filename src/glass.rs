@@ -34,43 +34,33 @@ pub struct PillFx {
 
 /// Breite des Linsenrands innen (Pixel): nur hier wird die Hintergrundprobe
 /// verschoben.
-const REFRACT_BAND: f64 = 18.0;
+const REFRACT_BAND: f32 = 18.0;
 /// Größte Verschiebung am Rand in Pixeln (bei Stärke 255).
-const REFRACT_MAX_PX: f64 = 40.0;
+const REFRACT_MAX_PX: f32 = 40.0;
 
 /// Gebrochene Probenposition für einen Pixel in einer Pille: in der Nähe des
-/// Rands wird die Probe zum Pillenmittelpunkt hin verschoben. Je näher am
-/// Rand, desto stärker (weich nach innen ausblendend). `None`, wenn der Pixel
-/// nicht im Randbereich liegt oder die Stärke 0 ist.
-fn refract_source(x: i32, y: i32, w: i32, h: i32, rect: &RECT, strength: u8) -> Option<(i32, i32)> {
-    let max_shift = REFRACT_MAX_PX * strength as f64 / 255.0;
-    if max_shift <= 0.0 || w <= 1 || h <= 1 {
-        return None;
-    }
-    let dx_edge = (x - rect.left).min(rect.right - 1 - x) as f64;
-    let dy_edge = (y - rect.top).min(rect.bottom - 1 - y) as f64;
-    if dx_edge < 0.0 || dy_edge < 0.0 || (dx_edge >= REFRACT_BAND && dy_edge >= REFRACT_BAND) {
-        return None;
-    }
-    let cx = (rect.left + rect.right) as f64 / 2.0;
-    let cy = (rect.top + rect.bottom) as f64 / 2.0;
-    // Achsenweise: nahe der linken/rechten Kante waagerecht zur Mitte, nahe
-    // der oberen/unteren Kante senkrecht zur Mitte. Quadratisch abfallend.
-    let shift = |edge: f64, toward: f64| -> f64 {
-        if edge >= REFRACT_BAND {
-            return 0.0;
+/// Rands wird die Probe zum Pillenmittelpunkt hin verschoben (quadratisch
+/// nach innen ausblendend). Außerhalb des Rands bleibt die Position gleich.
+fn refract_source(x: i32, y: i32, w: i32, h: i32, rect: &RECT, strength: u8) -> (i32, i32) {
+    let max = REFRACT_MAX_PX * strength as f32 / 255.0;
+    let cx = (rect.left + rect.right) as f32 / 2.0;
+    let cy = (rect.top + rect.bottom) as f32 / 2.0;
+    let shift = |p: i32, edge: i32, center: f32| -> i32 {
+        let e = edge as f32;
+        if e < 0.0 || e >= REFRACT_BAND || center == p as f32 {
+            return p;
         }
-        let t = 1.0 - edge / REFRACT_BAND;
-        t * t * max_shift * toward.signum()
+        let t = 1.0 - e / REFRACT_BAND;
+        p + (t * t * max * (center - p as f32).signum()).round() as i32
     };
-    let nx = (x as f64 + shift(dx_edge, cx - x as f64)).round() as i32;
-    let ny = (y as f64 + shift(dy_edge, cy - y as f64)).round() as i32;
-    let nx = nx.clamp(0, w - 1);
-    let ny = ny.clamp(0, h - 1);
-    if nx == x && ny == y {
-        return None;
-    }
-    Some((nx, ny))
+    let nx = shift(x, (x - rect.left).min(rect.right - 1 - x), cx).clamp(0, w - 1);
+    let ny = shift(y, (y - rect.top).min(rect.bottom - 1 - y), cy).clamp(0, h - 1);
+    (nx, ny)
+}
+
+/// Pille an einer Bildposition (1 px Rand wie beim Zeichnen).
+fn pill_at(rects: &[RECT], x: i32, y: i32) -> Option<(usize, &RECT)> {
+    rects.iter().enumerate().find(|(_, r)| x >= r.left - 1 && x <= r.right && y >= r.top - 1 && y <= r.bottom)
 }
 
 /// Radius des Weichzeichners für eine Stärke in Prozent (0 = scharf).
@@ -443,16 +433,13 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, b
                 // weichgezeichneten Zwischenspeicher (keine neue Aufnahme).
                 let mut q = bh.get(i).copied();
                 if refract_on && a < 255 {
-                    let x = (i % w as usize) as i32;
-                    let y = (i / w as usize) as i32;
-                    let pill = blur_rects
-                        .iter()
-                        .enumerate()
-                        .find(|(_, r)| x >= r.left - 1 && x <= r.right && y >= r.top - 1 && y <= r.bottom)
-                        .and_then(|(n, r)| fx.get(n).filter(|e| e.refract > 0).map(|e| (r, e)));
-                    if let Some((rect, e)) = pill {
-                        if let Some((nx, ny)) = refract_source(x, y, w, h, rect, e.refract) {
-                            q = bh.get((ny * w + nx) as usize).copied().or(q);
+                    let (x, y) = ((i % w as usize) as i32, (i / w as usize) as i32);
+                    if let Some((n, rect)) = pill_at(blur_rects, x, y) {
+                        if let Some(s) = fx.get(n).map(|e| e.refract).filter(|&s| s > 0) {
+                            let (nx, ny) = refract_source(x, y, w, h, rect, s);
+                            if let Some(&px) = bh.get((ny * w + nx) as usize) {
+                                q = Some(px);
+                            }
                         }
                     }
                 }
@@ -481,10 +468,8 @@ pub unsafe fn paint_layered(hwnd: HWND, key: COLORREF, alpha: u8, radius: i32, b
         // Extras der Stil-Vorlagen: Aufhellung, Glanz oben und heller Rand,
         // nur über den Flächen (nicht über Symbolen und Text).
         if fx_on && m > 0 && a < 255 {
-            let x = (i % w as usize) as i32;
-            let y = (i / w as usize) as i32;
-            let hit = blur_rects.iter().enumerate().find(|(_, r)| x >= r.left - 1 && x <= r.right && y >= r.top - 1 && y <= r.bottom);
-            if let Some((n, rect)) = hit {
+            let (x, y) = ((i % w as usize) as i32, (i / w as usize) as i32);
+            if let Some((n, rect)) = pill_at(blur_rects, x, y) {
                 if let Some(e) = fx.get(n) {
                     let rad = ((rect.bottom - rect.top).min(rect.right - rect.left) / 2).max(1);
                     let d = round_dist(x, y, rect, rad);
@@ -644,19 +629,18 @@ mod tests {
         let r = RECT { left: 10, top: 10, right: 210, bottom: 60 };
         let (w, h) = (220, 70);
         // Oberkante, mittig: Probe rückt nach unten (zur Mitte).
-        let (nx, ny) = refract_source(110, 11, w, h, &r, 130).expect("Rand wird gebrochen");
+        let (nx, ny) = refract_source(110, 11, w, h, &r, 130);
         assert_eq!(nx, 110);
         assert!(ny > 11 && ny <= 11 + (REFRACT_MAX_PX * 130.0 / 255.0).ceil() as i32);
         // Linke Kante: Probe rückt nach rechts.
-        let (lx, ly) = refract_source(11, 35, w, h, &r, 130).expect("linker Rand");
+        let (lx, ly) = refract_source(11, 35, w, h, &r, 130);
         assert!(lx > 11 && ly == 35);
-        // Mitte: keine Verschiebung.
-        assert_eq!(refract_source(110, 35, w, h, &r, 130), None);
-        // Stärke 0 oder außerhalb: nichts.
-        assert_eq!(refract_source(110, 11, w, h, &r, 0), None);
-        assert_eq!(refract_source(5, 35, w, h, &r, 130), None);
+        // Mitte, Stärke 0, außerhalb: keine Verschiebung.
+        assert_eq!(refract_source(110, 35, w, h, &r, 130), (110, 35));
+        assert_eq!(refract_source(110, 11, w, h, &r, 0), (110, 11));
+        assert_eq!(refract_source(5, 35, w, h, &r, 130), (5, 35));
         // Probe bleibt im Fenster.
-        let (ex, ey) = refract_source(200, 11, w, h, &r, 255).unwrap();
+        let (ex, ey) = refract_source(200, 11, w, h, &r, 255);
         assert!(ex < w && ey < h && ey >= 0);
     }
 }

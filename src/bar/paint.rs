@@ -594,16 +594,12 @@ pub(super) unsafe fn paint(hwnd: HWND) {
             let size = ((is as f32) * (0.55 + 0.45 * appear) * press * grow).round() as i32;
             if size > 2 {
                 let cx = (r.left + r.right) / 2;
-                let cy = (r.top + r.bottom) / 2 - px(dpi, 2) - (hover * px(dpi, 2) as f32).round() as i32;
-                // Weicher Schatten unter dem Symbol (dezent, folgt Größe und Anheben).
-                let drop = px(dpi, 2).max(1);
-                let pad = px(dpi, 2).max(1);
-                let shadow = RECT {
-                    left: cx - size / 2 - pad / 2,
-                    top: cy - size / 2 + drop / 2,
-                    right: cx + size / 2 + pad / 2,
-                    bottom: cy + size / 2 + drop / 2 + pad,
-                };
+                let off = px(dpi, 2).max(1);
+                let cy = (r.top + r.bottom) / 2 - off - (hover * off as f32).round() as i32;
+                // Schatten: gleiche runde Form, 2 px größer und 2 px tiefer.
+                let half = (size + off) / 2;
+                let sy = cy + off;
+                let shadow = RECT { left: cx - half, top: sy - half, right: cx + half, bottom: sy + half };
                 round(dc, &shadow, mix(pal().bg, rgb(0, 0, 0), 0.30), (size / 2).max(2));
                 DrawIconEx(dc, cx - size / 2, cy - size / 2, *icon, size, size, 0, null_mut(), DI_NORMAL);
                 // Was die App über ITaskbarList3 meldet: Zähler-Symbol unten

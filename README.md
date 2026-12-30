@@ -74,7 +74,7 @@ Honest answer, based on what was measured and built – including where it is *n
 - **Claude / Codex usage** (5-hour and weekly limits) – optional, off by default, see notes
 - **Presentation mode** for streaming or screen sharing – hides your name, recent files, file search results and usage
 - **Follows your Windows settings** – taskbar alignment (left or centred, also where the Start menu opens) and "Show my taskbar on all displays"
-- **Multiple monitors** – taskbars on other displays show Start, apps and the clock, like Windows; choose per display which ones get a taskbar and whether new displays get one (right-click → Bildschirme); flyouts open on the display you clicked; full-screen apps hide only the taskbar on their display
+- **Multiple monitors** – taskbars on other displays show Start, search, Task view, apps and the clock; choose per display which ones get a taskbar and whether new displays get one (right-click → Bildschirme); flyouts open on the display you clicked; full-screen apps hide only the taskbar on their display
 - **Small and portrait screens** – when space runs out, tray icons move into the overflow, the usage display hides, buttons get narrower, and remaining apps go behind a "…" button instead of overlapping
 - **Size and clock style** – right-click → Größe: small, normal, large or extra large (Automatic follows Windows' "small taskbar buttons"); right-click → Uhr or right-click the clock: time and date, time only, with weekday, or without year, seconds, font (Segoe UI Variable, Segoe UI, Bahnschrift, Cascadia Mono, Consolas – only installed ones are offered) and bold time
 - Hides the Windows taskbar while running and restores it on exit; maximised windows and full-screen apps are handled

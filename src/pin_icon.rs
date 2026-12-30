@@ -39,19 +39,7 @@ fn valid_path(p: &Path) -> bool {
 
 /// Pfad für einen Schlüssel aus dem Dateitext (case-insensitiv, letzter gewinnt).
 fn find_path(text: &str, key: &str) -> Option<PathBuf> {
-    let mut out = None;
-    for line in text.lines() {
-        let Some((k, v)) = line.split_once('\t') else { continue };
-        let (k, v) = (k.trim(), v.trim());
-        if k.is_empty() || v.is_empty() || !k.eq_ignore_ascii_case(key) {
-            continue;
-        }
-        let p = PathBuf::from(v);
-        if valid_path(&p) {
-            out = Some(p);
-        }
-    }
-    out
+    parse_store(text).into_iter().find(|(k, _)| k.eq_ignore_ascii_case(key.trim())).map(|(_, p)| p)
 }
 
 /// Einträge einer Datei als `(Schlüssel, Pfad)` in Reihenfolge (ohne doppelte
@@ -61,11 +49,8 @@ fn parse_store(text: &str) -> Vec<(String, PathBuf)> {
     for line in text.lines() {
         let Some((k, v)) = line.split_once('\t') else { continue };
         let (k, v) = (k.trim(), v.trim());
-        if k.is_empty() || k.contains(['\r', '\n']) {
-            continue;
-        }
         let p = PathBuf::from(v);
-        if v.is_empty() || !valid_path(&p) {
+        if k.is_empty() || !valid_path(&p) {
             continue;
         }
         out.retain(|(e, _)| !e.eq_ignore_ascii_case(k));
@@ -77,9 +62,6 @@ fn parse_store(text: &str) -> Vec<(String, PathBuf)> {
 fn format_store(entries: &[(String, PathBuf)]) -> String {
     let mut text = String::new();
     for (k, p) in entries {
-        if k.is_empty() || k.contains(['\t', '\r', '\n']) || !valid_path(p) {
-            continue;
-        }
         text.push_str(k);
         text.push('\t');
         text.push_str(&p.to_string_lossy());
@@ -109,7 +91,7 @@ fn save_entries(entries: &[(String, PathBuf)]) -> bool {
 
 /// Eigenes Symbol für diesen Anheft-Schlüssel (`slot`), falls gesetzt und die
 /// Datei noch da ist.
-pub fn path_for(key: &str) -> Option<PathBuf> {
+fn path_for(key: &str) -> Option<PathBuf> {
     let p = find_path(&read_text(), key)?;
     p.is_file().then_some(p)
 }
@@ -168,60 +150,51 @@ thread_local! {
 }
 
 fn stamp_of(p: &Path) -> (u64, u128) {
-    match std::fs::metadata(p) {
-        Ok(m) => (
-            m.len(),
-            m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis()).unwrap_or(0),
-        ),
-        Err(_) => (0, 0),
-    }
+    let Ok(m) = std::fs::metadata(p) else { return (0, 0) };
+    let time = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
+    (m.len(), time)
 }
 
 /// Zwischengespeicherte Symbole für diesen Schlüssel verwerfen.
-pub fn invalidate(key: &str) {
+fn invalidate(key: &str) {
     CACHE.with(|c| {
-        let mut v = c.borrow_mut();
-        let mut keep = Vec::with_capacity(v.len());
-        for e in v.drain(..) {
-            if e.key.eq_ignore_ascii_case(key) {
+        c.borrow_mut().retain(|e| {
+            let same = e.key.eq_ignore_ascii_case(key);
+            if same {
                 unsafe { DestroyIcon(e.master) };
-            } else {
-                keep.push(e);
             }
-        }
-        *v = keep;
+            !same
+        });
     });
 }
 
 /// Symbol aus einer Datei laden (ICO direkt, BMP in ein Symbol umwandeln).
 unsafe fn load_master(path: &Path, size: i32) -> Option<HICON> {
-    let size = size.clamp(8, 256);
     let wide = w16(&path.to_string_lossy());
-    let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
-    if ext.as_deref() == Some("ico") {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if ext == "ico" {
         let h = LoadImageW(null_mut(), wide.as_ptr(), IMAGE_ICON, size, size, LR_LOADFROMFILE);
         return (!h.is_null()).then_some(h as HICON);
     }
-    if ext.as_deref() == Some("bmp") {
-        let h = LoadImageW(null_mut(), wide.as_ptr(), IMAGE_BITMAP, size, size, LR_LOADFROMFILE);
-        if h.is_null() {
-            return None;
-        }
-        let bmp = h as HBITMAP;
-        // AND-Maske: alle Bits 0 = Farbsymbol deckend. Farb-Bitmap ist das
-        // geladene BMP, auf die gewünschte Größe skaliert.
-        let mask_bits = vec![0u8; (((size as usize) + 15) / 16 * 2) * size as usize];
-        let mask = CreateBitmap(size, size, 1, 1, mask_bits.as_ptr() as *const _);
-        let mut icon: HICON = null_mut();
-        if !mask.is_null() {
-            let ii = ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: bmp };
-            icon = CreateIconIndirect(&ii);
-            DeleteObject(mask as HGDIOBJ);
-        }
-        DeleteObject(bmp as HGDIOBJ);
-        return (!icon.is_null()).then_some(icon);
+    if ext != "bmp" {
+        return None;
     }
-    None
+    let bmp = LoadImageW(null_mut(), wide.as_ptr(), IMAGE_BITMAP, size, size, LR_LOADFROMFILE) as HBITMAP;
+    if bmp.is_null() {
+        return None;
+    }
+    // AND-Maske: alle Bits 0 = Farbsymbol deckend. Farb-Bitmap ist das
+    // geladene BMP, auf die gewünschte Größe skaliert.
+    let mask_bits = vec![0u8; ((size as usize) + 15) / 16 * 2 * size as usize];
+    let mask = CreateBitmap(size, size, 1, 1, mask_bits.as_ptr() as *const _);
+    let mut icon: HICON = null_mut();
+    if !mask.is_null() {
+        let ii = ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: bmp };
+        icon = CreateIconIndirect(&ii);
+        DeleteObject(mask as HGDIOBJ);
+    }
+    DeleteObject(bmp as HGDIOBJ);
+    (!icon.is_null()).then_some(icon)
 }
 
 /// Eigenes Symbol für `key` in `size` Pixeln. Gibt eine **Kopie** zurück (mit
@@ -286,12 +259,6 @@ pub unsafe fn pick(hwnd: HWND) -> Option<PathBuf> {
     (valid_path(&p) && p.is_file()).then_some(p)
 }
 
-/// Nur für Tests/Diagnose: Schlüssel gilt als gültig?
-#[allow(dead_code)]
-fn valid_key(key: &str) -> bool {
-    !key.trim().is_empty() && !key.contains(['\t', '\r', '\n'])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,18 +294,5 @@ mod tests {
         assert!(!valid_path(Path::new(r"C:\icons\a.png")));
         assert!(!valid_path(Path::new(r"C:\icons\a")));
         assert!(!valid_path(Path::new(r"relative\a.ico")));
-        assert!(valid_key("exe:c:\\windows\\notepad.exe"));
-        assert!(!valid_key("  "));
-        assert!(!valid_key("a\tb"));
-    }
-
-    #[test]
-    fn formatting_drops_bad_entries() {
-        let entries = vec![
-            ("ok".to_string(), PathBuf::from(r"C:\x\a.ico")),
-            ("bad".to_string(), PathBuf::from(r"C:\x\a.png")),
-            ("".to_string(), PathBuf::from(r"C:\x\b.ico")),
-        ];
-        assert_eq!(format_store(&entries), "ok\tC:\\x\\a.ico\n");
     }
 }

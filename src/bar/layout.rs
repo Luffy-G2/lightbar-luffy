@@ -114,7 +114,7 @@ pub(super) struct LayoutInput {
     /// Eingabesprache anzeigen (mehrere Layouts, nur Hauptleiste).
     pub(super) kbd: bool,
     /// Hauptleiste: mit Infobereich, Status, Usage und Task-Manager. Zweitleisten
-    /// zeigen wie bei Windows nur Start, Apps und Uhr.
+    /// zeigen Start, Suche, Aufgabenansicht, Apps und Uhr.
     pub(super) primary: bool,
     pub(super) usage: bool,
     pub(super) align_left: bool,
@@ -512,10 +512,9 @@ pub(super) unsafe fn current_layout(hwnd: HWND) -> Option<(Layout, Vec<(usize, H
         align_left: crate::display::align_left(),
         size,
         desktop_corner: crate::display::desktop_corner(),
-        // Suche und Aufgabenansicht nur auf der Hauptleiste (wie bei Windows
-        // zeigen Zweitleisten nur Start und Apps).
-        search: if primary && settings.taskbar_search { crate::display::search_mode() } else { 0 },
-        task_view: primary && crate::display::task_view_button(),
+        // Suche und Aufgabenansicht auf jeder Leiste, wie eingestellt.
+        search: if settings.taskbar_search { crate::display::search_mode() } else { 0 },
+        task_view: crate::display::task_view_button(),
         clock_w: crate::clockfmt::width(&clock_spec(&settings, vertical), &clock_font(&settings, size), dpi) + 2 * CLOCK_PAD,
         dock: dock_pad_logical(&settings),
     }, settings.style.pills());

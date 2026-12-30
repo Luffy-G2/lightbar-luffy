@@ -334,7 +334,7 @@ target\release\lightbar.exe --install
 `--install` copies the exe to `%LOCALAPPDATA%\Programs\Lightbar`, creates the task
 "Lightbar", closes a running instance and starts the new one.
 
-At the time of writing: 223 tests pass, 4 ignored.
+At the time of writing: 222 tests pass, 4 ignored.
 
 ## How this fork was checked
 
