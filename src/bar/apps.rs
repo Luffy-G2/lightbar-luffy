@@ -356,9 +356,15 @@ pub(super) fn window_key(h: HWND, i: &WinInfo) -> String {
 }
 
 /// Icon einer Gruppe in exakt `size` Pixeln. Rückgabe: (Icon, gehört uns).
-/// Reihenfolge: App-Katalog (AUMID, auch Store-Apps) → exe-Ressource → Fenster-Icon.
+/// Reihenfolge: eigenes Symbol der Anheftung (`pin_icon`, Schlüssel = `slot`) →
+/// App-Katalog (AUMID, auch Store-Apps) → exe-Ressource → Fenster-Icon.
 /// UWP-Fenster gehören dem Frame-Host, dessen exe-Icon wäre falsch.
-pub(super) unsafe fn group_icon(key: &str, exe: Option<&str>, sample: Option<HWND>, size: i32) -> (HICON, bool) {
+pub(super) unsafe fn group_icon(slot: &str, key: &str, exe: Option<&str>, sample: Option<HWND>, size: i32) -> (HICON, bool) {
+    // Eigenes Symbol für eine angeheftete App: `load_icon` gibt eine Kopie zurück,
+    // die der Leiste gehört (wird beim Ersetzen mit DestroyIcon freigegeben).
+    if let Some(icon) = crate::pin_icon::load_icon(slot, size) {
+        return (icon, true);
+    }
     if let Some(id) = key.strip_prefix("aumid:") {
         let icon = crate::apps::shell_hicon(&format!("shell:AppsFolder\\{id}"), size);
         if !icon.is_null() {
@@ -406,6 +412,23 @@ pub(super) unsafe fn refresh(hwnd: HWND, refetch: Option<HWND>) {
     }
     let _guard = Guard;
     refresh_inner(hwnd, refetch);
+}
+
+/// Alle Symbole aller Leisten neu erzeugen und zeichnen. Für eigene Symbole
+/// (nach `pin_icon::set`/`clear`) und andere nachträgliche Icon-Wechsel.
+pub unsafe fn refresh_icons() {
+    if with(|s| {
+        s.icon_px = 0;
+    })
+    .is_none()
+    {
+        return;
+    }
+    for b in all_bars() {
+        if !b.is_null() {
+            refresh(b, None);
+        }
+    }
 }
 
 pub(super) unsafe fn refresh_inner(hwnd: HWND, refetch: Option<HWND>) {
@@ -550,7 +573,7 @@ pub(super) unsafe fn refresh_inner(hwnd: HWND, refetch: Option<HWND>) {
                 let g = old.swap_remove(i);
                 (g.icon, g.owned)
             }
-            None => group_icon(&key, exe.as_deref(), windows.first().copied(), size),
+            None => group_icon(&slot, &key, exe.as_deref(), windows.first().copied(), size),
         };
         groups.push(Group { slot, key, exe, windows, icon, owned, explicit });
     }

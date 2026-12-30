@@ -83,6 +83,12 @@ pub(super) unsafe fn task_menu(hwnd: HWND, g: Group) {
     if !g.key.starts_with("hwnd:") {
         items.push(Item::Cmd(2, if pinned { t!("Von Taskleiste lösen", "Unpin from taskbar") } else { t!("An Taskleiste anheften", "Pin to taskbar") }));
     }
+    if pinned {
+        items.push(Item::Cmd(4, t!("Icon wählen …", "Choose icon …")));
+        if crate::pin_icon::has(&g.slot) {
+            items.push(Item::Cmd(5, t!("Icon zurücksetzen", "Reset icon")));
+        }
+    }
     match g.windows.len() {
         0 => {}
         1 => {
@@ -108,6 +114,18 @@ pub(super) unsafe fn task_menu(hwnd: HWND, g: Group) {
         3 => {
             for &w in &g.windows {
                 PostMessageW(w, WM_CLOSE, 0, 0);
+            }
+        }
+        4 => {
+            if let Some(p) = crate::pin_icon::pick(hwnd) {
+                if crate::pin_icon::set(&g.slot, &p) {
+                    crate::bar::refresh_icons();
+                }
+            }
+        }
+        5 => {
+            if crate::pin_icon::clear(&g.slot) {
+                crate::bar::refresh_icons();
             }
         }
         _ => {}
@@ -136,6 +154,7 @@ pub(super) const ID_DOCK_DARK: usize = 32;
 pub(super) const ID_DOCK_LEN: usize = 33;
 /// Menü-IDs der Stil-Vorlagen (Index in `StylePreset::ALL`) und der Update-Prüfung.
 pub(super) const ID_STYLE: usize = 140;
+pub(super) const ID_THEME_FILE: usize = 139;
 pub(super) const ID_UPDATE: usize = 150;
 
 pub(super) fn style_label(p: crate::style::StylePreset) -> &'static str {
@@ -155,6 +174,10 @@ pub(super) fn theme_label(t: crate::theme::Theme) -> &'static str {
         Theme::Midnight => t!("Mitternacht", "Midnight"),
         Theme::Nord => "Nord",
         Theme::Light => t!("Hell", "Light"),
+        Theme::Dracula => "Dracula",
+        Theme::Gruvbox => "Gruvbox",
+        Theme::Tokyo => t!("Tokyo Night", "Tokyo Night"),
+        Theme::Custom => t!("Eigenes (theme.txt)", "Custom (theme.txt)"),
     }
 }
 
@@ -223,7 +246,12 @@ pub(super) unsafe fn bar_menu(hwnd: HWND) {
             Item::Sub(t!("Uhr", "Clock"), clock_items(&s)),
             Item::Sub(
                 t!("Farbsatz", "Theme"),
-                crate::theme::Theme::ALL.iter().enumerate().map(|(n, &th)| Item::Check(ID_THEME + n, theme_label(th), s.theme == th)).collect(),
+                crate::theme::Theme::ALL
+                    .iter()
+                    .enumerate()
+                    .map(|(n, &th)| Item::Check(ID_THEME + n, theme_label(th), s.theme == th))
+                    .chain([Item::Sep, Item::Cmd(ID_THEME_FILE, t!("Eigenes Thema bearbeiten (theme.txt)", "Edit custom theme (theme.txt)"))])
+                    .collect(),
             ),
             Item::Sub(
                 t!("Stil", "Style"),
@@ -261,6 +289,8 @@ pub(super) unsafe fn bar_menu(hwnd: HWND) {
                     Item::Check(25, t!("Automatisch (Windows)", "Automatic (Windows)"), s.language == LangSetting::Auto),
                     Item::Check(26, "Deutsch", s.language == LangSetting::De),
                     Item::Check(27, "English", s.language == LangSetting::En),
+                    Item::Check(34, "Español", s.language == LangSetting::Es),
+                    Item::Check(35, "Français", s.language == LangSetting::Fr),
                 ],
             ),
             Item::Sep,
@@ -340,6 +370,11 @@ pub(super) unsafe fn bar_menu(hwnd: HWND) {
             crate::settings::update(|s| s.theme = th);
             apply_style(false);
         }
+        ID_THEME_FILE => {
+            if let Some(p) = crate::theme::custom_file() {
+                shell_open(&p.to_string_lossy(), "", SW_SHOWNORMAL);
+            }
+        }
         n if (ID_STYLE..ID_STYLE + crate::style::StylePreset::ALL.len()).contains(&n) => {
             let p = crate::style::StylePreset::ALL[n - ID_STYLE];
             crate::style::apply(p);
@@ -390,6 +425,8 @@ pub(super) unsafe fn bar_menu(hwnd: HWND) {
         25 => set_language(LangSetting::Auto),
         26 => set_language(LangSetting::De),
         27 => set_language(LangSetting::En),
+        34 => set_language(LangSetting::Es),
+        35 => set_language(LangSetting::Fr),
         3 => {
             crate::util::log("Beenden über das Menü");
             DestroyWindow(hwnd);

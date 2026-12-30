@@ -256,6 +256,37 @@ key `transparent=1` is read as 22 %.
   background at start, at most once a day, with WinHTTP and no new crate.
   `FORK_TAG` in `src/update.rs` is bumped on each fork release.
 
+### 11. Icon effects, extra themes, own pin icons, more languages
+
+- **Icon shadow and hover grow** (`src/bar/paint.rs`): each app icon gets a soft
+  dark shadow behind it (rounded shape, 2 px larger, 2 px lower), so icons stand
+  out on bright wallpapers. The hovered icon grows by 10 % (up to 2 px lift) and
+  springs back when the mouse leaves. Classic style keeps the old size on hover
+  only in the same way as before; shadow is drawn in all styles.
+- **Fake refraction** (`src/glass.rs`, `src/style.rs`): `PillFx.refract` pulls
+  the cached background sample inward near the pill edge (18 px band, up to
+  40 px × strength / 255), like light bending through glass. Classic = 0,
+  Glass = 130, Pills = 95. With 0 the picture is the same as before.
+- **More themes** (`src/theme.rs`): `dracula`, `gruvbox`, `tokyo` (Tokyo Night)
+  and `custom`. `custom` reads `%APPDATA%\Lightbar\theme.txt` (`key=#rrggbb`
+  for bg, panel, field, border, hover, active, dim, text, sub). A missing file
+  gives a template with Midnight colors. The file is re-read each time a
+  taskbar menu opens while `custom` is active. The menu has **Edit custom theme
+  (theme.txt)** under Theme, which creates and opens the file.
+- **Own pin icons** (`src/pin_icon.rs`, `src/bar/apps.rs`, `src/bar/menu.rs`):
+  right-click a pinned app → **Choose icon …** opens a file dialog for `.ico`
+  or `.bmp` files; **Reset icon** removes it. Stored in
+  `%APPDATA%\Lightbar\pin_icons.txt` (`<key>\t<path>`). Icons load via
+  `LoadImageW` (ICO) or `CreateIconIndirect` (BMP). `Cargo.toml` adds
+  `Win32_UI_Controls_Dialogs`.
+- **More languages** (`src/i18n.rs`, `src/lang/es.txt`, `src/lang/fr.txt`):
+  `language=es` or `language=fr`, or **Español** / **Français** in the menu.
+  Windows display language 0x0A (Spanish) and 0x0C (French) are auto-detected.
+  Spanish and French have about 180 strings each (most visible UI text); the
+  rest falls back to English. `tf!` in Es/Fr formats the English template.
+- Attention glow and taskbar overlay badges/progress were already present in
+  the bar; they were not changed.
+
 ## Files changed
 
 | File | Change |
@@ -276,14 +307,19 @@ key `transparent=1` is read as 22 %.
 | `src/bar/paint.rs` | GDI drawing, glass/dock preview sliders and `paint` (split out of `bar.rs`) |
 | `src/destlist.rs` | `recent_paths`, `filetime_to_system`, `is_file_path` |
 | `src/main.rs` | `--menu-test` branch; starts the update check; declares `style` and `update` modules |
-| `src/style.rs` | Style presets (`classic`, `glass`, `pills`), values and tests |
+| `src/style.rs` | Style presets (`classic`, `glass`, `pills`), refraction strength, values and tests |
 | `src/update.rs` | GitHub release check (WinHTTP), tag parsing and tests |
 | `src/settings.rs` | `style=` setting |
-| `src/glass.rs` | `PillFx` gloss, rim and light left pill |
+| `src/glass.rs` | `PillFx` gloss, rim, light left pill and refraction sample |
 | `src/bar/layout.rs` | Three-pill layout for the new styles (`dock_rects_styled`) |
-| `src/bar/paint.rs` | Round tiles, search field, running indicators, pill effects |
-| `src/bar/menu.rs` | Style submenu and update check entry |
-| `Cargo.toml` | `Win32_UI_Controls` feature |
+| `src/bar/paint.rs` | Round tiles, search field, running indicators, pill effects, icon shadow and hover grow |
+| `src/bar/menu.rs` | Style submenu, update check entry, custom icon items, custom theme item, Es/Fr language entries |
+| `Cargo.toml` | `Win32_UI_Controls` and `Win32_UI_Controls_Dialogs` features |
+| `src/theme.rs` | Dracula, Gruvbox, Tokyo, Custom (`theme.txt`) |
+| `src/pin_icon.rs` | Own pin icon store, load, file picker and tests |
+| `src/bar/apps.rs` | Custom icon first in `group_icon`, `refresh_icons` |
+| `src/i18n.rs` | Spanish and French, `LangSetting::Auto/De/En/Es/Fr`, lookup tables |
+| `src/lang/es.txt`, `src/lang/fr.txt` | Spanish and French string tables |
 | `README.md` | Fork name and new features |
 | `FORK.md` | This file |
 
@@ -298,7 +334,7 @@ target\release\lightbar.exe --install
 `--install` copies the exe to `%LOCALAPPDATA%\Programs\Lightbar`, creates the task
 "Lightbar", closes a running instance and starts the new one.
 
-At the time of writing: 210 tests pass, 4 ignored.
+At the time of writing: 223 tests pass, 4 ignored.
 
 ## How this fork was checked
 

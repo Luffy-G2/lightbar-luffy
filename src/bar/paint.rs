@@ -568,6 +568,9 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 round(dc, &r, mix(pal().active, pal().text, 0.15), radius);
             }
             let active = windows.iter().any(|w| *w == fg);
+            // Hover-Stärke des Buttons (0..1, bereits animiert): Symbole wachsen
+            // beim Überfahren leicht und heben sich etwas an.
+            let hover = hv(id).clamp(0.0, 1.0);
             if let Some(pulse) = *attention {
                 round(dc, &r, mix(rgb(92, 58, 18), rgb(160, 96, 20), pulse), radius);
             } else if active {
@@ -586,10 +589,22 @@ pub(super) unsafe fn paint(hwnd: HWND) {
             };
             // Große Symbole in schmal gewordenen Buttons (viele Apps) nicht überstehen lassen.
             let is = is.min((r.right - r.left).min(r.bottom - r.top) - px(dpi, 8));
-            let size = ((is as f32) * (0.55 + 0.45 * appear) * press).round() as i32;
+            // Hover: bis 10 % größer (bleibt im Button, Trefferfläche unverändert).
+            let grow = 1.0 + 0.10 * hover;
+            let size = ((is as f32) * (0.55 + 0.45 * appear) * press * grow).round() as i32;
             if size > 2 {
                 let cx = (r.left + r.right) / 2;
-                let cy = (r.top + r.bottom) / 2 - px(dpi, 2);
+                let cy = (r.top + r.bottom) / 2 - px(dpi, 2) - (hover * px(dpi, 2) as f32).round() as i32;
+                // Weicher Schatten unter dem Symbol (dezent, folgt Größe und Anheben).
+                let drop = px(dpi, 2).max(1);
+                let pad = px(dpi, 2).max(1);
+                let shadow = RECT {
+                    left: cx - size / 2 - pad / 2,
+                    top: cy - size / 2 + drop / 2,
+                    right: cx + size / 2 + pad / 2,
+                    bottom: cy + size / 2 + drop / 2 + pad,
+                };
+                round(dc, &shadow, mix(pal().bg, rgb(0, 0, 0), 0.30), (size / 2).max(2));
                 DrawIconEx(dc, cx - size / 2, cy - size / 2, *icon, size, size, 0, null_mut(), DI_NORMAL);
                 // Was die App über ITaskbarList3 meldet: Zähler-Symbol unten
                 // rechts am Icon, Fortschritt als Balken darunter.
@@ -759,7 +774,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
             docks
                 .iter()
                 .enumerate()
-                .map(|(n, _)| glass::PillFx { gloss: style.gloss(), rim: style.rim(), light: if n == 0 { style.light_left() } else { 0 } })
+                .map(|(n, _)| glass::PillFx { gloss: style.gloss(), rim: style.rim(), light: if n == 0 { style.light_left() } else { 0 }, refract: style.refract() })
                 .collect()
         } else {
             Vec::new()

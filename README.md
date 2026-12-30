@@ -56,9 +56,12 @@ Honest answer, based on what was measured and built – including where it is *n
 - **Taskbar** – apps grouped by AppUserModelID like Windows 11, pinning, drag & drop reordering, live window previews (DWM thumbnails), Win+1…9, middle-click for a new instance, mouse wheel to cycle a group's windows, jump lists (recent and frequent files) in the right-click menu
 - **Start menu** – all apps including Store apps, pinned apps, recently used apps and files (from jump lists and files opened from Start, newest first), search across apps, settings and files (Windows Search index), web search fallback, power menu with Sleep and Hibernate, and account menu
 - **Menus in the Start style** – the power menu, the Win+X menu and all taskbar right-click menus share the colors and spacing of the Start page; submenus open next to their row
-- **Color themes** – five palettes for the taskbar, Start page and menus: `dark` (default), `oled`, `midnight`, `nord`, `light`; right-click the taskbar → Theme, or `theme=` in `settings.txt`
+- **Color themes** – eight built-in palettes plus your own: `dark` (default), `oled`, `midnight`, `nord`, `light`, `dracula`, `gruvbox`, `tokyo` (Tokyo Night) and `custom` (`%APPDATA%\Lightbar\theme.txt`); right-click the taskbar → Theme, or `theme=` in `settings.txt`
+- **Own pin icons** – right-click a pinned app → **Choose icon …** to set an `.ico` or `.bmp` file, or **Reset icon** to go back; stored in `%APPDATA%\Lightbar\pin_icons.txt`
+- **Icon polish** – soft shadow behind app icons, icons grow slightly on hover, and glass pills bend the background near their edge like refraction
+- **Languages** – Deutsch, English, Español, Français (Spanish and French cover most UI text, the rest stays English); right-click the taskbar → Language, or `language=` in `settings.txt`
 - **Transparent bar** – see-through bar background with a blurred strip behind the icons and sliders for transparency (0–100 %) and blur strength (0–100) in the taskbar menu
-- **Style presets** – right-click the taskbar → Stil: `classic` (old look), `glass` (clear glass, light left pill) or `pills` (dark glass pills with gloss and rim); stored as `style=` in `settings.txt`
+- **Style presets** – right-click the taskbar → Style: `classic` (old look), `glass` (clear glass, light left pill) or `pills` (dark glass pills with gloss and rim); stored as `style=` in `settings.txt`
 - **Update check** – right-click the taskbar → “Nach Updates suchen” asks GitHub for the newest `luffy` release tag and shows a link to its release page if a newer one exists; checks in the background at start, at most once a day, and only links (no download)
 - **Tabs in the Start menu** – tabs at the top of the Start page group your pinned apps (everyday, games, work, …). Click a tab to switch, click `+` to add one, and fill it in the “Add apps” view: click an app to add it, click again to remove it. Right-click an app to pin it to this or another tab
 - **Keyboard** – Win opens the Start menu; Win+S search, Win+X power-user menu, Win+A quick settings, Win+T moves keyboard focus into the taskbar (arrow keys, Enter, context-menu key, Esc)
@@ -138,8 +141,14 @@ Right-click the taskbar → **Theme** picks the colors of the taskbar, the Start
 | `midnight` | Dark blue |
 | `nord` | Muted blue-gray |
 | `light` | Light gray with dark text |
+| `dracula` | Dark purple-gray with pink and cyan accents |
+| `gruvbox` | Warm dark brown with orange and green accents |
+| `tokyo` | Tokyo Night: deep blue with blue and purple accents |
+| `custom` | Colors from `%APPDATA%\Lightbar\theme.txt` |
 
 Example: `theme=nord`. An unknown name keeps the default (`dark`).
+
+For `custom`, right-click the taskbar → Theme → **Edit custom theme (theme.txt)** creates the file with Midnight colors and opens it in Notepad. Each line is `key=#rrggbb` for `bg`, `panel`, `field`, `border`, `hover`, `active`, `dim`, `text` and `sub`. Missing lines keep the Midnight default. The file is read again each time a taskbar menu opens.
 
 ### Style
 

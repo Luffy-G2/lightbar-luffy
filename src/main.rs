@@ -24,6 +24,7 @@ mod jumplist;
 mod kbd;
 mod keyhook;
 mod menus;
+mod pin_icon;
 mod preview;
 mod quick;
 mod settings;

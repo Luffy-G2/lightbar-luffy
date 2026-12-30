@@ -75,6 +75,16 @@ impl StylePreset {
             StylePreset::DarkPills => 0,
         }
     }
+
+    /// Lichtbrechung am Pillenrand (0..255, 0 = keine): der Hintergrund wird
+    /// nahe dem Rand zum Pilleninneren hin verschoben (Linseneffekt).
+    pub fn refract(self) -> u8 {
+        match self {
+            StylePreset::Classic => 0,
+            StylePreset::Glass => 130,
+            StylePreset::DarkPills => 95,
+        }
+    }
 }
 
 /// Einstellungen, die eine Vorlage setzt.
@@ -118,9 +128,10 @@ mod tests {
     fn classic_has_no_extras_and_new_looks_do() {
         assert!(!StylePreset::Classic.pills());
         assert_eq!((StylePreset::Classic.gloss(), StylePreset::Classic.rim(), StylePreset::Classic.light_left()), (0, 0, 0));
+        assert_eq!(StylePreset::Classic.refract(), 0);
         for p in [StylePreset::Glass, StylePreset::DarkPills] {
             assert!(p.pills(), "{p:?}");
-            assert!(p.gloss() > 0 && p.rim() > 0, "{p:?}");
+            assert!(p.gloss() > 0 && p.rim() > 0 && p.refract() > 0, "{p:?}");
         }
         // Nur das Glas-Aussehen hellt die linke Pille auf.
         assert!(StylePreset::Glass.light_left() > 0);

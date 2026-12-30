@@ -1,29 +1,41 @@
-//! Sprache der Oberfläche (Deutsch/Englisch).
+//! Sprache der Oberfläche (Deutsch, Englisch, Spanisch, Französisch).
 //!
-//! Texte stehen paarweise direkt an der Aufrufstelle: `t!("Suchen", "Search")`
-//! liefert `&'static str`, `tf!("„{q}“ suchen", "Search \"{q}\"")` einen
-//! `String` (wie `format!`, auch mit eingefangenen Variablen). Die Wahl ist ein
-//! einzelnes Atomic – ein Lesezugriff pro Text, keine Tabelle, kein Hashing.
-//! Log-Zeilen (lightbar.log) bleiben deutsch.
+//! Texte stehen direkt an der Aufrufstelle auf Deutsch und Englisch:
+//! `t!("Suchen", "Search")` liefert `&'static str`, `tf!("„{q}“ suchen",
+//! "Search \"{q}\"")` einen `String` (wie `format!`, auch mit eingefangenen
+//! Variablen). Deutsch und Englisch sind fest eingebaut und laufen über ein
+//! einzelnes Atomic. Spanisch und Französisch kommen aus `lang/es.txt` und
+//! `lang/fr.txt`: `t!` schlägt den englischen Text in der Tabelle nach (fehlt
+//! er, gilt Englisch). `tf!` formatiert für Spanisch/Französisch den
+//! englischen Text, weil `format!` eine feste Vorlage zur Übersetzungszeit
+//! braucht. Log-Zeilen (lightbar.log) bleiben deutsch.
 
+use std::collections::HashMap;
 #[cfg(not(test))]
 use std::sync::atomic::AtomicU8;
 #[cfg(not(test))]
 use std::sync::atomic::Ordering;
+#[cfg(not(test))]
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Language {
     De,
     En,
+    Es,
+    Fr,
 }
 
 /// Einstellung `language` in settings.txt.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LangSetting {
-    /// Folgt der Windows-Anzeigesprache (Deutsch → De, sonst En).
+    /// Folgt der Windows-Anzeigesprache (Deutsch → De, Spanisch → Es,
+    /// Französisch → Fr, sonst En).
     Auto,
     De,
     En,
+    Es,
+    Fr,
 }
 
 impl LangSetting {
@@ -32,14 +44,19 @@ impl LangSetting {
             LangSetting::Auto => "auto",
             LangSetting::De => "de",
             LangSetting::En => "en",
+            LangSetting::Es => "es",
+            LangSetting::Fr => "fr",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
-        [LangSetting::Auto, LangSetting::De, LangSetting::En].into_iter().find(|l| l.key() == s)
+        let s = s.trim().to_ascii_lowercase();
+        [LangSetting::Auto, LangSetting::De, LangSetting::En, LangSetting::Es, LangSetting::Fr]
+            .into_iter()
+            .find(|l| l.key() == s)
     }
 }
 
-// 0 = noch nicht bestimmt, 1 = De, 2 = En.
+// 0 = noch nicht bestimmt, 1 = De, 2 = En, 3 = Es, 4 = Fr.
 #[cfg(not(test))]
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 
@@ -48,14 +65,20 @@ extern "system" {
     fn GetUserDefaultUILanguage() -> u16;
 }
 
-/// Windows-Anzeigesprache: Primärsprache Deutsch (LANG_GERMAN = 0x07) → De.
-pub fn system_language() -> Language {
-    let id = unsafe { GetUserDefaultUILanguage() };
-    if id & 0x3FF == 0x07 {
-        Language::De
-    } else {
-        Language::En
+/// Windows-Anzeigesprache als Primärsprach-ID (`id & 0x3FF`).
+pub fn language_from_ui_id(id: u16) -> Language {
+    match id & 0x3FF {
+        0x07 => Language::De,
+        0x0A => Language::Es,
+        0x0C => Language::Fr,
+        _ => Language::En,
     }
+}
+
+/// Windows-Anzeigesprache: Deutsch → De, Spanisch → Es, Französisch → Fr,
+/// sonst En.
+pub fn system_language() -> Language {
+    language_from_ui_id(unsafe { GetUserDefaultUILanguage() })
 }
 
 pub fn resolve(s: LangSetting) -> Language {
@@ -63,6 +86,8 @@ pub fn resolve(s: LangSetting) -> Language {
         LangSetting::Auto => system_language(),
         LangSetting::De => Language::De,
         LangSetting::En => Language::En,
+        LangSetting::Es => Language::Es,
+        LangSetting::Fr => Language::Fr,
     }
 }
 
@@ -89,6 +114,8 @@ pub fn current() -> Language {
     match CURRENT.load(Ordering::Relaxed) {
         1 => Language::De,
         2 => Language::En,
+        3 => Language::Es,
+        4 => Language::Fr,
         _ => {
             let l = resolve(crate::settings::get().language);
             set(l);
@@ -99,13 +126,82 @@ pub fn current() -> Language {
 
 #[cfg(not(test))]
 pub fn set(l: Language) {
-    CURRENT.store(if l == Language::En { 2 } else { 1 }, Ordering::Relaxed);
+    let v = match l {
+        Language::De => 1,
+        Language::En => 2,
+        Language::Es => 3,
+        Language::Fr => 4,
+    };
+    CURRENT.store(v, Ordering::Relaxed);
 }
 
 /// Englische Oberfläche?
 #[inline]
 pub fn en() -> bool {
     current() == Language::En
+}
+
+/// Deutsche Oberfläche? (Schneller Weg in `t!`.)
+#[inline]
+pub fn de() -> bool {
+    current() == Language::De
+}
+
+/// Spanischer Text (eingebettet in `lang/es.txt`).
+#[cfg(not(test))]
+static ES: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+/// Französischer Text (eingebettet in `lang/fr.txt`).
+#[cfg(not(test))]
+static FR: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+
+/// Tabellendatei auswerten: eine Zeile `English=Übersetzung`, `#` ist Kommentar.
+/// Der erste Eintrag zu einem Schlüssel gilt; leere Werte werden übersprungen.
+fn parse_table(text: &'static str) -> HashMap<&'static str, &'static str> {
+    let mut m = HashMap::new();
+    for line in text.lines() {
+        let line = line.trim_end_matches('\r');
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else { continue };
+        if !k.is_empty() && !v.is_empty() {
+            m.entry(k).or_insert(v);
+        }
+    }
+    m
+}
+
+#[cfg(not(test))]
+fn table(l: Language) -> Option<&'static HashMap<&'static str, &'static str>> {
+    match l {
+        Language::Es => Some(ES.get_or_init(|| parse_table(include_str!("lang/es.txt")))),
+        Language::Fr => Some(FR.get_or_init(|| parse_table(include_str!("lang/fr.txt")))),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_ES: HashMap<&'static str, &'static str> = parse_table(include_str!("lang/es.txt"));
+    static TEST_FR: HashMap<&'static str, &'static str> = parse_table(include_str!("lang/fr.txt"));
+}
+
+#[cfg(test)]
+fn table(l: Language) -> Option<HashMap<&'static str, &'static str>> {
+    match l {
+        Language::Es => Some(TEST_ES.with(|m| m.clone())),
+        Language::Fr => Some(TEST_FR.with(|m| m.clone())),
+        _ => None,
+    }
+}
+
+/// Übersetzung eines englischen Textes für die aktuelle Sprache (Es/Fr).
+/// Unbekannte Texte und Deutsch/Englisch geben den englischen Text zurück.
+pub fn translate(en: &'static str) -> &'static str {
+    match table(current()) {
+        Some(m) => m.get(en).copied().unwrap_or(en),
+        None => en,
+    }
 }
 
 /// Einstellung ändern, speichern und die Sprache sofort umschalten.
@@ -116,25 +212,29 @@ pub fn apply(s: LangSetting) {
 }
 
 /// Paar aus deutschem und englischem Literal → `&'static str`.
+/// Für Spanisch/Französisch wird der englische Text nachgeschlagen.
 #[macro_export]
 macro_rules! t {
-    ($de:literal, $en:literal $(,)?) => {
-        if $crate::i18n::en() {
+    ($de:literal, $en:literal $(,)?) => {{
+        if $crate::i18n::de() {
+            $de
+        } else if $crate::i18n::en() {
             $en
         } else {
-            $de
+            $crate::i18n::translate($en)
         }
-    };
+    }};
 }
 
 /// Wie `format!`, mit deutscher und englischer Vorlage → `String`.
+/// Spanisch/Französisch nutzen die englische Vorlage (feste `format!`-Vorlage).
 #[macro_export]
 macro_rules! tf {
     ($de:literal, $en:literal $(, $arg:expr)* $(,)?) => {
-        if $crate::i18n::en() {
-            format!($en $(, $arg)*)
-        } else {
+        if $crate::i18n::de() {
             format!($de $(, $arg)*)
+        } else {
+            format!($en $(, $arg)*)
         }
     };
 }
@@ -283,5 +383,62 @@ mod tests {
         assert_eq!(tf!("„{q}“ im Web suchen", "Search the web for \"{q}\""), "„rust“ im Web suchen");
         assert_eq!(LangSetting::parse("en"), Some(LangSetting::En));
         assert_eq!(LangSetting::parse("auto"), Some(LangSetting::Auto));
+    }
+
+    #[test]
+    fn four_languages_round_trip_and_system_ids() {
+        use super::*;
+        for l in [LangSetting::Auto, LangSetting::De, LangSetting::En, LangSetting::Es, LangSetting::Fr] {
+            assert_eq!(LangSetting::parse(l.key()), Some(l));
+        }
+        assert_eq!(LangSetting::parse(" ES "), Some(LangSetting::Es));
+        assert_eq!(LangSetting::parse("fr"), Some(LangSetting::Fr));
+        assert_eq!(LangSetting::parse("nl"), None);
+        assert_eq!(language_from_ui_id(0x0407), Language::De);
+        assert_eq!(language_from_ui_id(0x0C0A), Language::Es);
+        assert_eq!(language_from_ui_id(0x040C), Language::Fr);
+        assert_eq!(language_from_ui_id(0x0409), Language::En);
+    }
+
+    #[test]
+    fn translates_and_falls_back_to_english() {
+        use super::*;
+        // Beispiele müssen in beiden Tabellen stehen.
+        set(Language::Es);
+        assert_eq!(t!("Suchen", "Search"), "Buscar");
+        // Unbekannter Text → Englisch.
+        assert_eq!(translate("No such string in any table"), "No such string in any table");
+        set(Language::Fr);
+        assert_eq!(t!("Suchen", "Search"), "Rechercher");
+        // tf! fällt für Es/Fr auf die englische Vorlage zurück.
+        let n = 3;
+        assert_eq!(tf!("{} Dateien", "{} files", n), "3 files");
+        set(Language::De);
+        assert_eq!(t!("Suchen", "Search"), "Suchen");
+        set(Language::En);
+        assert_eq!(t!("Suchen", "Search"), "Search");
+        set(Language::De);
+    }
+
+    #[test]
+    fn language_tables_are_valid() {
+        for (name, text) in [("es.txt", include_str!("lang/es.txt")), ("fr.txt", include_str!("lang/fr.txt"))] {
+            let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+            let mut count = 0usize;
+            for (n, raw) in text.lines().enumerate() {
+                let line = raw.trim_end_matches('\r');
+                if line.trim().is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                let Some((k, v)) = line.split_once('=') else {
+                    panic!("{name}:{}: Zeile ohne '=': {line:?}", n + 1);
+                };
+                assert!(!k.is_empty() && !v.is_empty(), "{name}:{}: leerer Schlüssel oder Wert", n + 1);
+                assert!(seen.insert(k), "{name}:{}: Schlüssel doppelt: {k:?}", n + 1);
+                assert_eq!(placeholders(k), placeholders(v), "{name}:{}: Platzhalter verschieden: {k:?} / {v:?}", n + 1);
+                count += 1;
+            }
+            assert!(count >= 20, "{name}: zu wenige Übersetzungen: {count}");
+        }
     }
 }

@@ -783,6 +783,10 @@ unsafe fn manual_edits() {
         crate::util::log("settings.txt von Hand geändert – neu gelesen");
         apply_style(true);
     }
+    // Eigene Farben in theme.txt: kleine Datei, bei jedem Menüöffnen frisch lesen.
+    if crate::settings::get().theme == crate::theme::Theme::Custom {
+        crate::theme::reload_custom();
+    }
 }
 
 /// Größe, Schrift oder Uhr geändert: sofort übernehmen. Schriften und
